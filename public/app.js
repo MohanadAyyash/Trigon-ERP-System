@@ -530,6 +530,19 @@ async function docModal(kind, row, preset = {}) {
     <button class="btn sec" id="cancel">${tr('إغلاق', 'Close')}</button><span class="sp"></span>${row && isQ ? `<button class="btn bad" id="del">${tr('حذف', 'Delete')}</button>` : ''}${row && !isQ && !dead && ME.role === 'admin' ? `<button class="btn bad" id="void">${tr('إلغاء الفاتورة', 'Void')}</button>` : ''}</div>`, true);
   if (dead) m.querySelectorAll('input,select,textarea').forEach(x => x.disabled = true);
   bindDoc(m, e.row, 1, !isQ);
+  // quotations: import a bill of quantities (Excel / CSV / PDF) into the lines — previewed and checked first (boqimport.js)
+  if (isQ && !dead && window.boqImportDialog && !(row && row.accepted_at)) {
+    $('#addrow', m).insertAdjacentHTML('afterend', ` <button type="button" class="btn sec sm" id="boqimp" style="margin-top:6px">${ico('doc')} ${tr('استيراد BOQ (Excel / PDF)', 'Import BOQ (Excel / PDF)')}</button>`);
+    $('#boqimp', m).onclick = guard(async () => {
+      const r = await boqImportDialog(); if (!r || !r.items.length) return;
+      const has = [...m.querySelectorAll('#items tr')].some(t => $('[data-k=description]', t).value.trim());
+      if (r.mode === 'replace' && has && !confirm(tr('استبدال كل الأسطر الحالية بأسطر الملف؟', 'Replace all the current lines with the lines from the file?'))) return;
+      if (r.mode === 'replace' || !has) $('#items', m).innerHTML = '';
+      $('#items', m).insertAdjacentHTML('beforeend', r.items.map(i => e.row({ ...i, vat: 'std' })).join(''));
+      m.dispatchEvent(new Event('input', { bubbles: true }));                        // the totals
+      toast(`${r.items.length} ${tr('بند أُضيف — راجعها ثم احفظ', 'line(s) added — check them, then save')}`);
+    });
+  }
   if (row && row.pc_id) {                                                 // issued from a main contractor's PC: the PC is the source — totals as certified
     m.querySelectorAll('#items input,#items select,[name=vat_pct],[name=retention_pct],[name=project_id]').forEach(x => x.disabled = true); m.querySelectorAll('#items .x,#addrow').forEach(x => x.remove());
     const drawTot = () => $('#tot', m).innerHTML = `<div><span>${tr('الإجمالي قبل الضريبة', 'Subtotal')}</span><span>${money(row.subtotal)}</span></div><div><span>${tr('ضريبة القيمة المضافة', 'VAT')}${row.vat_basis === 'net' ? ` <span class="muted">(${tr('على', 'on')} ${money(row.std_total)})</span>` : ''}</span><span>${money(row.vat)}</span></div>
