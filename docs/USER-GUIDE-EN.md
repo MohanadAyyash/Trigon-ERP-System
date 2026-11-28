@@ -434,6 +434,14 @@ Menu: **Quotations**.
 - **Prov.** — tick a line that is payable only if executed. It prints in its own table (P1, P2…) and is **not part of the quotation total**, nor of the contract value when the quotation is converted to a project.
 - **Terms** and **Notes** print under the table as a numbered NOTES list, one note per line.
 
+**Import BOQ (Excel / PDF):** in the quotation form press **Import BOQ (Excel / PDF)** and choose an `.xlsx`, `.csv` or `.pdf` file. The file is read in the browser; it is not uploaded to the server.
+1. The header row is found (Ref / Description / Unit / Qty / Rate / Amount, or the Arabic headings) and each column is matched to a column of the lines table. When the file has several sheets, the one with the most lines is chosen; you can change it.
+2. **Preview**: the lines are shown before anything is inserted. Lines without quantity and rate become **sections** and go into the **Section** of the lines under them; a continued description is added to the line above; total and VAT lines are skipped. You can change the column matching and the type of each line (Line / Section / Skip).
+3. Flagged for checking: a line where qty × rate is not the amount, and a lump sum (LS) entered as qty 1 with rate = amount. Lines under a section named "Provisional / احتياطي" are ticked **Prov.**
+4. Choose **Add after the current lines** or **Replace the current lines**, then **Add**. Lines come in as **Standard 5%** VAT; check them, then press **Save**.
+
+Limits: old `.xls` files must first be saved as `.xlsx`. A PDF must contain text (a scanned PDF without text cannot be read). PDF tables are read from the position of the text, so always check the preview; Arabic text inside a PDF may not read correctly (a warning is shown) — import the Excel file instead.
+
 <!--/img-->
 
 ### 6.2 Send it to the client
