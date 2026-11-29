@@ -2183,4 +2183,13 @@ Copilot is read-only. The server selects the tool and checks your current ERP pe
 
 In **My memory**, you can say “remember that …” or “تذكّر أن …” to save up to 50 notes of 300 characters each, view/delete individual notes, or ask “What do you remember about me?”. Copilot also learns private aggregate preferences such as language and frequently used topics/projects. You can switch usage-based personalization off or reset those preferences. A learned project or filter is disclosed when applied and never grants ERP access; inaccessible project preferences are ignored and removed. Sensitive payroll, identity, bank, credential, and secret details and instructions to bypass policy cannot be saved. Raw memory text is never sent to the AI provider. Your history is retained for 90 days by default and can be exported or deleted at any time. A first-use notice explains these controls.
 
+**Assistant on Claude (when the administrator sets it up):** the assistant becomes a real conversation. Ask in Arabic or English, in your own words, and follow up as in a chat:
+- **Questions and analysis** on what your role can see: "which invoices are overdue and how much?", "why is Bravo Tower's margin low?", "compare this month's purchase orders by supplier". It reads the data through the same permissions as your screens; a site engineer sees only the assigned projects.
+- **How do I… in the system**: it answers step by step from this guide.
+- **Writing**: emails to clients or suppliers, letters, payment-reminder text, quotation terms.
+- **Drafts**: "prepare a quotation for client X with these items" or "a purchase order for 12 t of rebar for project Y". A **Open to review and save** button opens the normal quotation or purchase-order form filled in; nothing is saved until you check it and press **Save** (purchase orders then go through spend approval as usual).
+- It cannot save, send, approve, post, pay or delete anything, and it has no access to salaries, payroll / WPS, personal or bank data or the general ledger.
+- Answers are AI-generated: check important figures in the ERP before you rely on them. Tax, labour and contract answers are general guidance; confirm with the accountant when it matters.
+- Messages can be up to 4,000 characters. Questions and the data the assistant reads to answer them are sent to Anthropic (the company that makes Claude).
+
 If Copilot is missing from the menu, it is disabled or your user/role is not on the administrator's allowlist. Do not send sensitive information in a question. The feature must not be enabled with a production provider until Trigon approves the Azure region, residency, provider data-handling terms, and rollout allowlists. See [COPILOT.md](COPILOT.md).

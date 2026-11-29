@@ -498,7 +498,7 @@ const readItems = m => [...m.querySelectorAll('#items tr')].map(r => ({ descript
   ...($('[data-k=section]', r) ? { section: $('[data-k=section]', r).value.trim(), ...($('[data-k=provisional]', r).checked ? { provisional: true } : {}) } : {}) })).filter(i => i.description || i.rate);
 
 async function docModal(kind, row, preset = {}) {
-  const isQ = kind === 'quotes', e = itemsEditor(row?.items || [], isQ);
+  const isQ = kind === 'quotes', e = itemsEditor(row?.items || (!row && Array.isArray(preset.items) ? preset.items : []), isQ);   // a draft's lines (assistant)
   const parties = await api('GET', 'parties'), projects = isQ ? [] : await api('GET', 'projects');
   const r = row || { date: today(), vat_pct: S.vat_registered === '0' ? 0 : S.vat_pct || 5, retention_pct: 0, validity_days: 30, status: 'draft', terms: S.terms, ...preset };
   const head = isQ ? [
