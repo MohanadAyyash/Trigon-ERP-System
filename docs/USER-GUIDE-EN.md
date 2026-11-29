@@ -2188,7 +2188,8 @@ In **My memory**, you can say “remember that …” or “تذكّر أن …�
 - **How do I… in the system**: it answers step by step from this guide.
 - **Writing**: emails to clients or suppliers, letters, payment-reminder text, quotation terms.
 - **Drafts**: "prepare a quotation for client X with these items" or "a purchase order for 12 t of rebar for project Y". A **Open to review and save** button opens the normal quotation or purchase-order form filled in; nothing is saved until you check it and press **Save** (purchase orders then go through spend approval as usual).
-- It cannot save, send, approve, post, pay or delete anything, and it has no access to salaries, payroll / WPS, personal or bank data or the general ledger.
+- It reads everything **your** role can open in the system (ledger, VAT, payroll, HR, petty cash, statements, reports…) and nothing more; another user's assistant sees only what that user can see. IBAN, Emirates ID, passport and bank numbers are hidden from it.
+- It cannot save, send, approve, post, pay or delete anything.
 - Answers are AI-generated: check important figures in the ERP before you rely on them. Tax, labour and contract answers are general guidance; confirm with the accountant when it matters.
 - Messages can be up to 4,000 characters. Questions and the data the assistant reads to answer them are sent to Anthropic (the company that makes Claude).
 

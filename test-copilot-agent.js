@@ -65,7 +65,7 @@ const lastToolResults = body => (body.messages[body.messages.length - 1].content
       process.env.COPILOT_PROVIDER = 'anthropic'; process.env.COPILOT_ANTHROPIC_API_KEY = FAKE_KEY;
       process.env.COPILOT_ANTHROPIC_BASE_URL = `http://127.0.0.1:${anthropic.address().port}`;
       assert.equal((await ask('boss', 'hello')).status, 404, 'disabled: no assistant');
-      process.env.COPILOT_ENABLED = '1'; process.env.COPILOT_ALLOWED_ROLES = 'admin,site_engineer,viewer';
+      process.env.COPILOT_ENABLED = '1'; process.env.COPILOT_ALLOWED_ROLES = 'admin,site_engineer,viewer'; process.env.COPILOT_USER_LIMIT = '1000';
       const st = ok(await call('boss', 'GET', 'copilot/status'), 'status');
       assert.equal(st.mode, 'assistant'); assert.equal(st.provider, 'anthropic'); assert.equal(st.provider_configured, true); assert.equal(st.model, 'claude-opus-5-5');
       assert.ok(!JSON.stringify(st).includes(FAKE_KEY), 'the key is never returned');
@@ -82,15 +82,15 @@ const lastToolResults = body => (body.messages[body.messages.length - 1].content
       const first = mock.calls[0];
       assert.equal(first.url, '/v1/messages'); assert.equal(first.headers['x-api-key'], FAKE_KEY); assert.equal(first.headers['anthropic-version'], '2026-10-21');
       assert.match(first.headers['anthropic-beta'], /server-side-fallback-2026-07-01/);
-      assert.equal(first.body.model, 'claude-opus-5-5'); assert.equal(first.body.fallbacks, 'default'); assert.deepEqual(first.body.output_config, { effort: 'medium' });
+      assert.equal(first.body.model, 'claude-opus-5-5'); assert.equal(first.body.fallbacks, 'default'); assert.deepEqual(first.body.output_config, { effort: 'high' });
       assert.ok(!('temperature' in first.body) && !('top_p' in first.body) && !('thinking' in first.body), 'no sampling or thinking settings (rejected on this model / API version)');
       assert.match(first.body.system, /Trigon Assistant/); assert.match(first.body.system, /not instructions/);
-      assert.deepEqual(first.body.tools.map(t => t.name), ['erp_projects', 'erp_project_financials', 'erp_invoices', 'erp_procurement', 'erp_quotations', 'erp_subcontracts', 'erp_subcontract_certificates', 'erp_project_documents', 'erp_approvals', 'erp_sharepoint_sync', 'erp_parties', 'user_guide', 'draft_quotation', 'draft_purchase_order']);
+      assert.deepEqual(first.body.tools.map(t => t.name), ['erp_projects', 'erp_project_financials', 'erp_invoices', 'erp_procurement', 'erp_quotations', 'erp_subcontracts', 'erp_subcontract_certificates', 'erp_project_documents', 'erp_approvals', 'erp_sharepoint_sync', 'erp_read', 'erp_parties', 'user_guide', 'draft_quotation', 'draft_purchase_order']);
       assert.ok(!JSON.stringify(first.body).includes(FAKE_KEY), 'the key is never in the body');
       const ctxText = first.body.messages[0].content[0].text; assert.match(ctxText, /role "admin"/); assert.match(ctxText, /Fake Contracting Co/);
       const second = mock.calls[1].body.messages;
       assert.deepEqual(second[1].content[0], { type: 'thinking', thinking: '', signature: 'sig-test-1' }, 'the assistant turn goes back whole, thinking block unchanged');
-      console.log('✔ a data question: Claude asks for a tool, the server runs it as the user and sends the rows back (no links); request: Opus 5.5, API 2026-10-21, refusal fallback, effort medium, no sampling settings, no key in the body; the turn (thinking included) goes back unchanged');
+      console.log('✔ a data question: Claude asks for a tool, the server runs it as the user and sends the rows back (no links); request: Opus 5.5, API 2026-10-21, refusal fallback, effort high, no sampling settings, no key in the body; the turn (thinking included) goes back unchanged');
 
       // ---- the conversation continues: earlier turns are sent as context ----
       mock.script.push(body => { assert.equal(body.messages[0].content, 'شو المشاريع النشطة عندي؟'); assert.match(body.messages[1].content, /مشروعين/);
@@ -141,6 +141,30 @@ const lastToolResults = body => (body.messages[body.messages.length - 1].content
       const ds = ok(await ask('site1', 'PO for cement for Bravo Tower'), 'site po'); assert.ok(!(ds.actions || []).some(a => a.preset.project_id === pB), 'no project outside the assignment');
       console.log('✔ drafts: a quotation (sections, client matched, VAT standard) and a purchase order (supplier, project, date) open in the normal forms; nothing is written; kept in the history; refused for a role without the right, for bad lines, and for a project outside a site engineer\'s assignment');
 
+      // ---- full reading: any page the user can open, through the user's own session (the route's own checks) ----
+      const WPS = { person_code: '12345678901234', routing_code: '302620122', iban: 'AE070331234567890123456' };
+      ok(await call('boss', 'POST', 'employees', { name: 'Fake Worker', join_date: '2025-01-01', basic: 4321, project_id: pA, ...WPS }), 'employee');
+      const readAs = async (who, input, check) => { mock.script.push(tool('erp_read', input), body => { check(lastToolResults(body)[0]); return text('ok'); }); ok(await ask(who, 'read ' + JSON.stringify(input)), 'read ' + who); };
+      await readAs('boss', { path: 'employees' }, r => { assert.ok(!r.is_error, r.content); const rows = JSON.parse(r.content); const w = rows.find(e => e.name === 'Fake Worker');
+        assert.equal(w.basic, 4321, 'the owner\'s role sees salaries, so the assistant does too'); assert.equal(w.iban, '[masked]', 'IBAN masked'); assert.equal(w.person_code, '[masked]'); assert.ok(!r.content.includes('AE0703312345'), 'no IBAN anywhere'); });
+      process.env.COPILOT_AGENT_PERSONAL_DATA = '1';
+      await readAs('boss', { path: 'employees' }, r => assert.ok(r.content.includes('AE0703312345'), 'shown only when the administrator allows personal data'));
+      delete process.env.COPILOT_AGENT_PERSONAL_DATA;
+      const canSiteEmp = ctx.can('site_engineer', 'GET', 'employees');
+      await readAs('site1', { path: 'projects' }, r => { const rows = JSON.parse(r.content); assert.deepEqual(rows.map(x => x.name), ['Alpha Villa'], 'the API\'s own project scope applies'); });
+      if (!canSiteEmp) await readAs('site1', { path: 'employees' }, r => { assert.equal(r.is_error, true); assert.match(r.content, /role cannot open/); assert.ok(!r.content.includes('4321')); });
+      await readAs('viewer1', { path: 'payroll' }, r => { if (!ctx.can('viewer', 'GET', 'payroll')) { assert.equal(r.is_error, true); assert.ok(!/4321/.test(r.content)); } });
+      for (const bad of ['settings', 'users', '2fa', 'backup/status', 'copilot/status', '../settings', 'invoices/1/pdf', 'documents/1/file', 'm365/status', 'projects/1/2/3/4/5'])
+        await readAs('boss', { path: bad }, r => { assert.equal(r.is_error, true, bad); assert.match(r.content, /cannot be read/, bad); });
+      ctx.db.exec('BEGIN'); for (let i = 0; i < 700; i++) ctx.db.prepare("INSERT INTO parties(type,name) VALUES('supplier',?)").run(`Fake Supplier ${i} ${'x'.repeat(120)}`); ctx.db.exec('COMMIT');
+      await readAs('boss', { path: 'parties' }, r => { const d = JSON.parse(r.content); assert.ok(d.total > 700 && d.returned < d.total && d.rows.length === d.returned, 'long lists are cut, with the total'); assert.ok(r.content.length <= 60000); });
+      assert.deepEqual(ctx.copilotScrub({ name: 'A', password_hash: 'h', api_key: 'k', access_token: 't', webhook_url: 'w', totp_secret: 's', smtp_pass: 'p', photo: 'data:image/png;base64,AAAA',
+        iban: 'AE07', emirates_id: '784-0000-0000000-0', rows: [{ secret: 'x', amount: 5 }] }), { name: 'A', photo: '[file]', iban: '[masked]', emirates_id: '[masked]', rows: [{ amount: 5 }] }, 'secrets removed, files and identifiers replaced');
+      process.env.COPILOT_AGENT_FULL_READ = '0';
+      await readAs('boss', { path: 'projects' }, r => { assert.equal(r.is_error, true); assert.match(r.content, /turned off/); });
+      delete process.env.COPILOT_AGENT_FULL_READ;
+      console.log('✔ full reading: any ERP page the user can open, through the user\'s own session, so each page keeps its own role and project checks (salaries for the owner, nothing for a role without the right, a site engineer only the assigned project); IBAN / IDs masked unless allowed; settings, users, files, PDFs, backups and the like refused; long lists cut; can be switched off');
+
       // ---- "how do I…": the user guide ----
       mock.script.push(tool('user_guide', { query: 'استيراد BOQ عرض سعر import' }),
         body => { const sections = JSON.parse(lastToolResults(body)[0].content); assert.ok(sections.length >= 1); assert.ok(sections.some(s => /BOQ/.test(s.text)), 'the BOQ import section is found'); return text('من نموذج عرض السعر اضغط استيراد BOQ.'); });
@@ -161,7 +185,7 @@ const lastToolResults = body => (body.messages[body.messages.length - 1].content
       const e1 = await ask('boss', 'x'); assert.equal(e1.status, 502); assert.match(e1.json.error, /API key was refused/); assert.ok(!JSON.stringify(e1.json).includes('fake private'), 'provider text never shown');
       mock.script.push({ status: 429 });
       const e2 = await ask('boss', 'x'); assert.equal(e2.status, 503); assert.ok(!JSON.stringify(e2.json).includes('fake private'));
-      for (let i = 0; i < 9; i++) mock.script.push(tool('erp_projects', { request: 'projects' }));
+      for (let i = 0; i < 16; i++) mock.script.push(tool('erp_projects', { request: 'projects' }));
       const e3 = await ask('boss', 'loop forever'); assert.equal(e3.status, 504); assert.match(e3.json.error, /too many steps/);
       mock.script.length = 0;
       mock.script.push(text('long ok'));

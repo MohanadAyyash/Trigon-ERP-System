@@ -22,21 +22,28 @@ applies: off unless `COPILOT_ENABLED=1` and the user ID / role is allowlisted, r
 history retention, audit, and the permission re-check after every answer.
 
 - **Model:** Claude through the Anthropic Messages API (`https://api.anthropic.com/v1/messages`, API version `2026-10-21`), default
-  `claude-opus-5-5` at effort `medium` (`COPILOT_ANTHROPIC_MODEL`, `COPILOT_ANTHROPIC_EFFORT`). Requests the model declines for safety
+  `claude-opus-5-5` at effort `high` (`COPILOT_ANTHROPIC_MODEL`, `COPILOT_ANTHROPIC_EFFORT`). Requests the model declines for safety
   are re-run on Anthropic's fallback model (server-side fallback, `fallbacks: "default"`). Plain HTTPS from the Node standard library;
   no runtime dependency (`lib/claude-agent.js`).
 - **Tools:** Claude chooses among the same read tools listed above (each checks the user's ERP role and project assignment exactly as
   before; links and SharePoint URLs stay on the screen and are not sent), plus `erp_parties` (client / supplier names only),
-  `user_guide` (searches `docs/USER-GUIDE-AR.md` / `-EN.md` for how-to questions) and two draft tools. At most 8 tool rounds per question.
+  `user_guide` (searches `docs/USER-GUIDE-AR.md` / `-EN.md` for how-to questions) and two draft tools. At most 15 tool rounds per question.
+- **Full reading (`erp_read`, on by default; `COPILOT_AGENT_FULL_READ=0` turns it off):** Claude can read any ERP page the user can
+  open (ledger, accounts, VAT, payroll, HR, petty cash, statements, reports…). The server asks itself for the page with the user's own
+  session, so every route applies its own role, project and record checks; nothing is widened beyond what that user sees on screen.
+  GET only, JSON only, from a fixed list of areas (settings, users, 2FA, backups, Microsoft 365 / Zoho configuration, files, PDFs and
+  exports are never readable). Secret fields (passwords, hashes, tokens, keys, webhooks, signatures) are always removed and files
+  replaced by "[file]"; personal identifiers (IBAN, Emirates ID, passport, bank account / routing numbers, WPS person code, labour
+  card) are masked unless `COPILOT_AGENT_PERSONAL_DATA=1`. Long lists are cut to the first rows with the total.
 - **Drafts, not actions:** `draft_quotation` and `draft_purchase_order` write nothing. The server checks that the user's role may create
   that record, validates the lines, matches the client / supplier and an accessible project, and returns a draft. The screen shows a
   button that opens the normal quotation / purchase-order form filled in; the user checks it and presses Save, which goes through the
   usual validation, numbering, audit and spend approval. The assistant cannot save, send, approve, post, pay or delete anything.
 - **What is sent to Anthropic:** the question, the earlier turns of the same conversation (last 10), the user's saved notes, today's
-  date, company name, the user's role, and the rows the tools return. No salaries / payroll / WPS, personal identity or bank data,
-  general ledger, attachments or document contents (no tool returns them). The keyword block of the deterministic path is not used in
-  this mode, so people can ask, for example, how payroll works in the system; the data itself stays out of reach.
-- **Limits:** 4,000 characters per message; `COPILOT_AGENT_TIMEOUT_MS` (default 120 s, 10–300 s) per question.
+  date, company name, the user's role, and what the tools read: with full reading, anything that user can see on screen, including
+  salaries and the ledger for roles that see them (identifiers masked as above; no attachments or document contents). The keyword
+  block of the deterministic path is not used in this mode.
+- **Limits:** 4,000 characters per message; `COPILOT_AGENT_TIMEOUT_MS` (default 180 s, 10–300 s) per question.
 - **Provider errors** become short messages (key refused, busy, unreachable); the provider's own text is never shown, stored or audited.
 - **Before enabling:** the owner approves sending this data to Anthropic (commercial API terms; API data is not used to train models
   by default), creates an API key with a spending limit in the Anthropic Console, puts it in `.env` as `COPILOT_ANTHROPIC_API_KEY` on
@@ -100,8 +107,10 @@ The shipped `.env.example` keeps the feature and Entra path disabled. Use only a
 | `COPILOT_FOUNDRY_API_KEY` | unset | Secret for the Foundry resource; never returned or logged |
 | `COPILOT_ANTHROPIC_API_KEY` | unset | Anthropic API key (secret; never returned or logged) |
 | `COPILOT_ANTHROPIC_MODEL` | `claude-opus-5-5` | Claude model ID |
-| `COPILOT_ANTHROPIC_EFFORT` | `medium` | `low`, `medium`, `high`, `xhigh`, `max` |
-| `COPILOT_AGENT_TIMEOUT_MS` | 120000 | Integer 10000–300000, per question (Claude mode) |
+| `COPILOT_ANTHROPIC_EFFORT` | `high` | `low`, `medium`, `high`, `xhigh`, `max` |
+| `COPILOT_AGENT_TIMEOUT_MS` | 180000 | Integer 10000–300000, per question (Claude mode) |
+| `COPILOT_AGENT_FULL_READ` | `1` | `0` limits Claude to the specific tools (no `erp_read`) |
+| `COPILOT_AGENT_PERSONAL_DATA` | `0` | `1` stops masking IBAN / Emirates ID / passport / bank and WPS numbers |
 | `COPILOT_ENTRA_ENABLED` | `0` | Optional bearer path; off by default |
 | `COPILOT_ENTRA_TENANT_ID` | unset | Single approved tenant GUID |
 | `COPILOT_ENTRA_API_AUDIENCE` | unset | Dedicated ERP Copilot API audience, not the login app audience |
@@ -146,11 +155,12 @@ The updater downloads the configured default-branch head, so merging PR #21 upda
 
 بهذا الإعداد يصبح المساعد محادثة حرة بدل قائمة مواضيع ثابتة، مع بقاء كل الضوابط أعلاه: معطّل إلا مع `COPILOT_ENABLED=1` وإدراج المستخدم أو الدور، وحدود الطلبات، والمحادثات والذاكرة على الخادم، ومدة الاحتفاظ، وسجل التدقيق، وإعادة التحقق من الصلاحيات بعد كل إجابة.
 
-- **النموذج:** Claude عبر Anthropic Messages API (الإصدار `2026-10-21`)، الافتراضي `claude-opus-5-5` بمستوى جهد `medium`. الطلب الذي يرفضه النموذج لأسباب السلامة يُعاد على نموذج بديل من Anthropic. اتصال HTTPS من مكتبة Node القياسية بدون أي اعتمادية تشغيل (`lib/claude-agent.js`).
-- **الأدوات:** نفس أدوات القراءة أعلاه (كل أداة تتحقق من دور المستخدم ومشاريعه كما في الشاشات؛ الروابط لا تُرسل للنموذج)، إضافة إلى البحث عن العملاء والموردين (الاسم فقط)، والبحث في دليل المستخدم لأسئلة «كيف أعمل…»، وأداتي مسودات. 8 جولات أدوات كحد أقصى لكل سؤال.
+- **النموذج:** Claude عبر Anthropic Messages API (الإصدار `2026-10-21`)، الافتراضي `claude-opus-5-5` بمستوى جهد `high`. الطلب الذي يرفضه النموذج لأسباب السلامة يُعاد على نموذج بديل من Anthropic. اتصال HTTPS من مكتبة Node القياسية بدون أي اعتمادية تشغيل (`lib/claude-agent.js`).
+- **الأدوات:** نفس أدوات القراءة أعلاه (كل أداة تتحقق من دور المستخدم ومشاريعه كما في الشاشات؛ الروابط لا تُرسل للنموذج)، إضافة إلى البحث عن العملاء والموردين (الاسم فقط)، والبحث في دليل المستخدم لأسئلة «كيف أعمل…»، وأداتي مسودات. 15 جولة أدوات كحد أقصى لكل سؤال.
+- **القراءة الكاملة (`erp_read`، مفعّلة افتراضياً؛ `COPILOT_AGENT_FULL_READ=0` توقفها):** يقرأ Claude أي صفحة في النظام يستطيع المستخدم فتحها (دفتر الأستاذ، الحسابات، الضريبة، الرواتب، الموارد البشرية، العهد، الكشوف، التقارير…) عبر جلسة المستخدم نفسه، فكل صفحة تطبّق صلاحيات الدور والمشروع الخاصة بها ولا يرى أكثر مما يراه المستخدم على الشاشة. قراءة فقط وبيانات JSON فقط ومن قائمة محددة (الإعدادات والمستخدمون والتحقق الثنائي والنسخ الاحتياطية وإعدادات Microsoft 365 / Zoho والملفات وPDF والتصدير غير قابلة للقراءة). الحقول السرية (كلمات المرور، الرموز، المفاتيح، Webhooks، التواقيع) تُحذف دائماً، والآيبان والهوية والجواز وأرقام البنك وWPS تُخفى إلا مع `COPILOT_AGENT_PERSONAL_DATA=1`. القوائم الطويلة تُقص مع ذكر العدد الكلي.
 - **مسودات لا إجراءات:** مسودة عرض السعر ومسودة أمر الشراء لا تحفظان شيئاً. يتحقق الخادم أن دور المستخدم يسمح بإنشاء السجل، ويتحقق من الأسطر، ويطابق العميل/المورد والمشروع المسموح، ثم يظهر زر يفتح النموذج العادي معبّأً؛ يراجعه المستخدم ويضغط حفظ فيمر بكل التحققات والترقيم والتدقيق واعتماد الصرف. المساعد لا يحفظ ولا يرسل ولا يعتمد ولا يرحّل ولا يدفع ولا يحذف.
-- **ما يُرسل إلى Anthropic:** السؤال، وآخر 10 رسائل من نفس المحادثة، وملاحظات المستخدم المحفوظة، وتاريخ اليوم واسم الشركة ودور المستخدم، والصفوف التي ترجعها الأدوات. لا رواتب ولا WPS ولا بيانات هوية أو بنوك ولا دفتر أستاذ ولا محتوى مرفقات (لا توجد أداة تعيدها). حظر الكلمات في المسار الحتمي لا يُطبّق هنا، فيمكن السؤال مثلاً عن طريقة الرواتب في النظام، أما البيانات نفسها فتبقى خارج متناوله.
-- **الحدود:** 4000 حرف للرسالة؛ `COPILOT_AGENT_TIMEOUT_MS` (افتراضياً 120 ثانية) لكل سؤال. أخطاء المزوّد تظهر كرسائل قصيرة ولا يُعرض نصها أو يُخزّن.
+- **ما يُرسل إلى Anthropic:** السؤال، وآخر 10 رسائل من نفس المحادثة، وملاحظات المستخدم المحفوظة، وتاريخ اليوم واسم الشركة ودور المستخدم، وما تقرأه الأدوات: مع القراءة الكاملة كل ما يراه المستخدم على الشاشة، بما فيه الرواتب ودفتر الأستاذ للأدوار التي تراها (مع إخفاء المعرّفات كما أعلاه؛ بدون مرفقات أو محتوى مستندات).
+- **الحدود:** 4000 حرف للرسالة؛ `COPILOT_AGENT_TIMEOUT_MS` (افتراضياً 180 ثانية) لكل سؤال. أخطاء المزوّد تظهر كرسائل قصيرة ولا يُعرض نصها أو يُخزّن.
 - **قبل التفعيل:** يوافق المالك على إرسال هذه البيانات إلى Anthropic، وينشئ مفتاح API بحد إنفاق من Anthropic Console، ويضعه في `.env` على الخادم فقط باسم `COPILOT_ANTHROPIC_API_KEY`، ويفعّل مستخدماً واحداً أولاً.
 
 ## الواجهة وواجهة API
@@ -211,8 +221,10 @@ The updater downloads the configured default-branch head, so merging PR #21 upda
 | `COPILOT_FOUNDRY_API_KEY` | غير مضبوط | سر مورد Foundry لا يُعرض ولا يُسجّل |
 | `COPILOT_ANTHROPIC_API_KEY` | غير مضبوط | مفتاح Anthropic API (سر لا يُعرض ولا يُسجّل) |
 | `COPILOT_ANTHROPIC_MODEL` | `claude-opus-5-5` | معرّف نموذج Claude |
-| `COPILOT_ANTHROPIC_EFFORT` | `medium` | `low` أو `medium` أو `high` أو `xhigh` أو `max` |
-| `COPILOT_AGENT_TIMEOUT_MS` | 120000 | من 10000 إلى 300000 لكل سؤال (وضع Claude) |
+| `COPILOT_ANTHROPIC_EFFORT` | `high` | `low` أو `medium` أو `high` أو `xhigh` أو `max` |
+| `COPILOT_AGENT_TIMEOUT_MS` | 180000 | من 10000 إلى 300000 لكل سؤال (وضع Claude) |
+| `COPILOT_AGENT_FULL_READ` | `1` | `0` يقصر Claude على الأدوات المحددة (بدون القراءة الكاملة) |
+| `COPILOT_AGENT_PERSONAL_DATA` | `0` | `1` يوقف إخفاء الآيبان والهوية والجواز وأرقام البنك وWPS |
 | `COPILOT_ENTRA_ENABLED` | `0` | مسار الرمز الاختياري، معطّل افتراضياً |
 | `COPILOT_ENTRA_TENANT_ID` | غير مضبوط | معرّف المستأجر المعتمد |
 | `COPILOT_ENTRA_API_AUDIENCE` | غير مضبوط | جمهور API مخصّص، غير جمهور تطبيق تسجيل الدخول |
