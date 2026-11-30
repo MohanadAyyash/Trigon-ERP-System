@@ -44,6 +44,22 @@ const items = lines => lines.filter(l => l.type === 'item').map(l => [l.section,
   assert.ok(p.warnings.includes('arabic-pdf'), 'Arabic in a PDF: the preview warns');
   console.log('✔ PDFs from ReportLab and LibreOffice: the same lines as the Excel file, numbers of neighbouring columns never joined, title ignored, warning for Arabic in a PDF');
 
+  // ---------- 1c. a BOQ sent for pricing (tools/fixtures/boq/make-blank-boq.py, the layout of a common consultant's appendix) ----------
+  p = await B.readFile('boq-blank-pricing.pdf', file('boq-blank-pricing.pdf')); a = B.analyse(p.sheets[0].rows);
+  assert.deepEqual(p.sheets[0].rows[0], ['Ref', 'Description', 'Unit', 'Qty', 'Rate', 'Amount']);
+  assert.ok(!p.sheets[0].rows.some(r => r.join(' ').includes('(Dhs)')), 'the header over three lines ("Rate" / "Amount" above, "(Dhs)" under) is read as the header');
+  assert.deepEqual(items(a.lines), [
+    ['Fencing Works (Including Posts & Concrete Bases)', 'Chain link fence - 2.0 m high', 'm', 1250, 0],   // "-" in Amount: not joined to the qty
+    ['Fencing Works (Including Posts & Concrete Bases)', 'Gate - 4.0 m double leaf', 'nos', 3, 0],
+    ['Fencing Works (Posts by Main Contractor)', 'Chain link fence - 2.0 m high', 'm', 0, 0],            // "Rate only": no quantity
+    ['Fencing Works (Posts by Main Contractor)', 'Gate - 4.0 m double leaf', 'nos', 0, 0],
+    ['Paving Works (Including Sand Bedding)', 'Interlocking paving blocks thickness 60mm', 'm2', 2400, 0],   // m with its raised 2; the wrapped "60mm"
+  ], 'headings over two lines after a gap (not the end of the previous line), units, quantities');
+  assert.deepEqual(a.lines.filter(l => l.type === 'item').map(l => l.check || ''), ['', '', 'rate only: no quantity', 'rate only: no quantity', ''], '"Rate only" lines flagged');
+  assert.ok(!a.lines.some(l => l.type === 'section' && /Note|Wastage|contractor shall|Survey|Page/.test(l.description)), 'notes after the total are not sections');
+  assert.ok(!a.lines.some(l => l.type === 'item' && /Wastage|Page/.test(l.description)), 'a "3%" at the end of a note is not an item');
+  console.log('✔ a BOQ sent for pricing (PDF): header over three lines, empty Rate column, "Rate only" lines (no quantity, flagged), m² with a raised 2, headings over two lines, notes after the total skipped');
+
   // ---------- 1c. CSV and edge cases ----------
   const csv = B.readCsv('No;Description;Unit;Quantity;Unit Rate;Amount\n;"FENCING, GATES";;;;\n1;"Gate, double leaf";nr;2;"1,250.00";2500\n2;Chain link fence;m;"1.234,5";;\n;Total;;;;2500\n');
   a = B.analyse(csv);
