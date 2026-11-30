@@ -282,27 +282,43 @@
       list.sort((a, b) => b.y - a.y || a.x - b.x); const lines = [];
       for (const it of list) { const l = lines.find(z => Math.abs(z.y - it.y) <= Math.max(2, Math.min(z.size, it.size) * 0.45)); if (l) l.items.push(it); else lines.push({ y: it.y, size: it.size, items: [it] }); }
       lines.sort((a, b) => b.y - a.y);
-      let hi = -1, best = null;
+      let hi = -1, best = null, hdrEnd = -1;
       lines.forEach((l, k) => { const cells = joinItems(l.items), h = headerOf(cells.map(c => c.text)); if (h.ok && (!best || h.hits > best.h.hits)) { best = { h, cells }; hi = k; } });
       if (best) {
         // columns from the gaps between the data rows under the header; the header's words are shared out to those columns (so two
         // header words close together still name two columns) and each column is named by its words. Header words over no column of
         // data (e.g. an empty "Rate" column of a BOQ sent for pricing) make a column of their own.
         anyHeader = true;
-        const seg = columnsOf(lines.slice(hi + 1)).map(([lo, hi2]) => ({ lo, hi: hi2, words: [] })), loose2 = [];
+        // a header written over two or three lines ("Rate" / "Amount" above, "(Dhs)" under "Item  Description  Unit  Quantity"):
+        // the text-only lines right above and below belong to it
+        const textOnly = l => l && !l.items.some(it => /\d/.test(it.text)), near = (a, b) => Math.abs(a.y - b.y) <= Math.max(a.size, b.size) * 2.2;
+        let top = hi, end = hi;
+        const close = (a, b) => Math.abs(a.y - b.y) <= Math.min(a.size, b.size) * 1.6;   // within the header row's own height
+        while (top > 0 && top > hi - 2 && textOnly(lines[top - 1]) && close(lines[top - 1], lines[hi]) && headerOf(joinItems(lines[top - 1].items).map(c => c.text)).hits >= 1) top--;   // "Rate  Amount" above
+        const unitsLine = l => groupsOf(l.items).every(g => /^\(?\s*(?:dhs|aed|درهم|درهم إماراتي|%|nos?\.?|no\.)\s*\)?$/i.test(bandText(g.items)));   // "(Dhs)  (Dhs)"
+        while (end < lines.length - 1 && end < hi + 2 && textOnly(lines[end + 1]) && near(lines[end + 1], lines[end]) && unitsLine(lines[end + 1])) end++;
+        const headWords = lines.slice(top, end + 1).flatMap(l => l.items);
+        const seg = columnsOf(lines.slice(end + 1)).map(([lo, hi2]) => ({ lo, hi: hi2, words: [] })), loose2 = [];
         // a header word goes to the column of data it overlaps most; one over no column (a left-aligned "Qty" over right-aligned
         // numbers sits in the gap before them) goes to the column whose gap holds its centre; words right of all data make their own column
         // (pieces of one word or phrase that overlap no column — "of Works" past the end of the descriptions — go with the piece of
         // the same phrase that does)
         const over = it => { let j = -1, bo = 0; seg.forEach((g, k) => { const o = Math.min(it.x2, g.hi) - Math.max(it.x, g.lo); if (o > bo) { bo = o; j = k; } }); return j; };
-        for (const grp of groupsOf(lines[hi].items)) {
+        // phrases over a column first; then a phrase over no column goes to the column whose gap it sits in, unless that column
+        // already has its own header word over it (then it names an empty column of its own: "Rate" of a BOQ sent for pricing)
+        const later = [];
+        for (const grp of groupsOf(headWords)) {
           const js = grp.items.map(over);
+          if (js.every(j => j < 0)) { later.push(grp); continue; }
           grp.items.forEach((it, n) => {
             let j = js[n];
             if (j < 0) { for (let d = 1; d < grp.items.length && j < 0; d++) j = js[n - d] >= 0 ? js[n - d] : js[n + d] >= 0 ? js[n + d] : -1; }   // nearest piece of the phrase over a column
-            if (j < 0) { const c = (it.x + it.x2) / 2; j = seg.findIndex((g, k) => c > (k ? seg[k - 1].hi : -Infinity) && c <= g.hi); }               // else the one whose gap it sits in
-            if (j >= 0) seg[j].words.push(it); else loose2.push(it);
+            seg[j].words.push(it);
           });
+        }
+        for (const grp of later) {
+          const c = (grp.x + grp.x2) / 2, j = seg.findIndex((g, k) => c > (k ? seg[k - 1].hi : -Infinity) && c <= g.hi);
+          if (j >= 0 && !seg[j].words.length) seg[j].words.push(...grp.items); else loose2.push(...grp.items);
         }
         for (const g of groupsOf(loose2)) seg.push({ lo: g.x, hi: g.x2, words: g.items });
         seg.sort((a, b) => a.lo - b.lo);
@@ -310,7 +326,10 @@
         // text such as "LS" and right-aligned numbers, with a gap between them)
         for (let k = seg.length - 1; k > 0; k--) if (!seg[k].words.length) { seg[k - 1].hi = Math.max(seg[k - 1].hi, seg[k].hi); seg.splice(k, 1); }
         if (seg.length > 1 && !seg[0].words.length) { seg[1].lo = seg[0].lo; seg.shift(); }
-        const names = headerOf(seg.map(g => bandText(g.words)));
+        hdrEnd = end;
+        // a column's header words, line by line from the top ("Rate" then "(Dhs)"), never mixed letter by letter
+        const headText = ws => { const ls = []; for (const w of ws.slice().sort((p, q) => q.y - p.y)) { const l = ls.find(z => Math.abs(z.y - w.y) <= Math.max(2, w.size * 0.45)); if (l) l.items.push(w); else ls.push({ y: w.y, items: [w] }); } return ls.map(l => bandText(l.items)).join(' '); };
+        const names = headerOf(seg.map(g => headText(g.words)));
         bands = seg.map((g, j) => ({ lo: g.lo, hi: g.hi, key: Object.keys(names.cols).find(key => names.cols[key] === j) || null }));
         if (!names.ok) {                                              // the data did not give usable columns: the header words' own cells
           const hc = best.cells; bands = hc.map((c, k) => ({ lo: k ? (hc[k - 1].x2 + c.x) / 2 : -Infinity, hi: k < hc.length - 1 ? (c.x2 + hc[k + 1].x) / 2 : Infinity, key: Object.keys(best.h.cols).find(key => best.h.cols[key] === k) || null }));
@@ -318,12 +337,17 @@
       }
       lines.forEach((l, k) => {
         loose.push(joinItems(l.items).map(c => c.text));
-        if (!bands || (best && k <= hi)) return;                       // nothing above the header (title, address…)
+        if (!bands || (best && k <= hdrEnd)) return;                   // nothing above the header (title, address…) nor the header itself
+        // a clear vertical gap before a line is kept as an empty row: a heading after an item is not the rest of its description
+        const prev = lines[k - 1];
+        if (prev && k - 1 > hdrEnd && prev.y - l.y > Math.max(prev.size, l.size) * 1.9) rows.push(['', '', '', '', '', '']);
         // a phrase of text only (a heading, a description, a unit) stays whole, in the column it overlaps most; words of a phrase with
         // numbers in it go one by one, so the numbers of neighbouring columns are never joined
         const per = bands.map(() => []), place = (x, x2) => { let bk = 0, bo = -Infinity; bands.forEach((b, j) => { const o = Math.min(x2, b.hi) - Math.max(x, b.lo); if (o > bo) { bo = o; bk = j; } }); return bk; };
         const gs = groupsOf(l.items), dj = bands.findIndex(b => b.key === 'description');
-        if (gs.length === 1 && !gs[0].items.some(it => /\d/.test(it.text)) && dj >= 0) per[dj].push(...gs[0].items);   // a line of one phrase (a heading): the description
+        const pj = gs.length === 1 ? place(gs[0].x, gs[0].x2) : -1;
+        if (gs.length === 1 && !gs[0].items.some(it => /\d/.test(it.text)) && dj >= 0 && pj <= dj) per[dj].push(...gs[0].items);   // a line of one phrase (a heading): the description
+        else if (gs.length === 1 && !gs[0].items.some(it => /\d/.test(it.text))) per[pj].push(...gs[0].items);   // a unit ("m" of m², under its raised 2) stays in its column
         else for (const g of gs) {
           if (g.items.some(it => /\d/.test(it.text))) for (const w of wordsOf(g.items)) per[place(w.x, w.x2)].push(...w.items);
           else per[place(g.x, g.x2)].push(...g.items);
@@ -381,9 +405,10 @@
   const isHeading = t => { const letters = t.replace(/[^A-Za-z]/g, ''); return (letters.length >= 3 && letters === letters.toUpperCase()) || /:$/.test(t) || /^(bill|section|part|division|trade|القسم|الباب|الجزء|أعمال)\b/i.test(t); };
   // rows → lines for the quotation: { type: item | section | skip, ref, section, description, unit, qty, rate, amount, check }
   function classify(rows, cols, start) {
-    const at = (r, k) => cols[k] == null ? '' : clean(r[cols[k]]), out = []; let section = '', last = null;
+    const at = (r, k) => cols[k] == null ? '' : clean(r[cols[k]]), out = []; let section = '', last = null, brk = false;
     for (let i = start; i < rows.length; i++) {
-      const r = rows[i] || []; if (!r.some(c => clean(c))) continue;
+      const r = rows[i] || []; if (!r.some(c => clean(c))) { brk = true; continue; }
+      const gap = brk; brk = false;                                   // an empty row before this one
       const h = headerOf(r); if (h.ok && h.hits >= 3) continue;           // the header repeated on the next page
       const ref = at(r, 'ref'); let desc = at(r, 'description'), unit = at(r, 'unit'); const qtyT = at(r, 'qty'), rateT = at(r, 'rate'), amtT = at(r, 'amount');
       let qty = num(qtyT); const rate = num(rateT), amount = num(amtT);
@@ -391,6 +416,13 @@
         const other = r.map(clean).filter((t, k) => t && ![cols.ref, cols.unit].includes(k) && num(t) == null && !(k === cols.qty && /^[a-z.\s]{1,8}$/i.test(t))); desc = other.join(' ').replace(/\s+/g, ' ').trim();
       }
       if (qty == null && qtyT && /^[a-z.\s]{1,8}$|^[؀-ۿ\s]{1,10}$/i.test(qtyT)) { if (!unit) unit = qtyT; qty = 1; }   // "LS" / "مقطوعية" written in the qty column = one
+      const tail = out[out.length - 1], follows = !gap && last && (tail === last || (tail && tail.why === 'continuation'));   // right after an item (or its continued lines)
+      // a line with only a unit under an item: the rest of its unit ("m" under the raised "2" of m² in a PDF)
+      if (!ref && unit && !desc && qty == null && rate == null && amount == null && follows) {
+        last.unit = /^[23²³]$/.test(last.unit || '') ? unit + ({ '²': '2', '³': '3' }[last.unit] || last.unit) : last.unit || unit;
+        out.push({ row: i, type: 'skip', why: 'continuation', description: unit }); continue;
+      }
+      if (/^page\s*\d|^page$|^صفحة/i.test(desc) && !ref && qty == null) { out.push({ row: i, type: 'skip', why: 'empty', description: desc }); continue; }
       if (SKIP.test(desc) || SKIP.test(ref) || (!desc && (amount != null || rate != null) && qty == null)) { out.push({ row: i, type: 'skip', why: 'total', description: desc || ref, amount }); continue; }
       // only an amount (no qty, no rate): a lump sum if it has a reference or a unit (qty 1 at that amount), otherwise a total
       if (qty == null && rate == null && amount != null) {
@@ -398,17 +430,27 @@
         else out.push({ row: i, type: 'skip', why: 'total', description: desc, amount });
         continue;
       }
-      if (desc && (qty != null || unit || rate != null)) {
-        const it = { row: i, type: 'item', ref, section, description: desc, unit, qty: qty ?? 0, rate: rate ?? 0, amount, provisional: /provisional|احتياطي/i.test(section) };
+      // an item: a quantity or a rate, or a reference with a unit ("Rate only" lines of a BOQ sent for pricing have no quantity);
+      // a unit alone without a reference is not enough (a "3%" at the end of a note)
+      if (desc && (qty != null || rate != null || (unit && ref))) {
+        const it = { row: i, type: 'item', ref, section, description: desc, unit: /^[23²³]$/.test(unit) ? unit : unit, qty: qty ?? 0, rate: rate ?? 0, amount, provisional: /provisional|احتياطي/i.test(section) };
         if (qty != null && rate != null && amount != null && Math.abs(qty * rate - amount) > Math.max(1, Math.abs(amount) * 0.01)) it.check = 'qty × rate ≠ amount';
+        if (qty == null) it.check = /rate\s*only|سعر\s*فقط/i.test(`${qtyT} ${rateT} ${amtT}`) ? 'rate only: no quantity' : 'no quantity';
         out.push(it); last = it; continue;
       }
       if (!desc) { out.push({ row: i, type: 'skip', why: 'empty', description: ref }); continue; }
       if (num(desc) != null) { out.push({ row: i, type: 'skip', why: 'number only', description: desc }); continue; }
-      if (last && !ref && !isHeading(desc) && out[out.length - 1] === last) { last.description += ' ' + desc; out.push({ row: i, type: 'skip', why: 'continuation', description: desc }); continue; }
-      section = desc.slice(0, 80);
+      if (last && !ref && !isHeading(desc) && follows) { last.description += ' ' + desc; if (unit && !last.unit) last.unit = unit; out.push({ row: i, type: 'skip', why: 'continuation', description: desc }); continue; }
+      const head = out.slice().reverse().find(o => o.why !== 'continuation');
+      if (!gap && !ref && head && head.type === 'section' && tail && (tail === head || tail.why === 'continuation')) {   // a heading over two lines
+        head.description = `${head.description} ${desc}`.slice(0, 120); section = head.description;
+        out.push({ row: i, type: 'skip', why: 'continuation', description: desc }); continue;
+      }
+      section = desc.slice(0, 120);
       out.push({ row: i, type: 'section', ref, description: section }); last = null;
     }
+    // text after the last item (notes, conditions, "Page 1 of 1") is not a section of the bill
+    for (let k = out.length - 1; k >= 0 && out[k].type !== 'item'; k--) if (out[k].type === 'section') { out[k].type = 'skip'; out[k].why = 'note'; }
     return out;
   }
   // the whole file → { sheets: [{ name, rows }], kind }
