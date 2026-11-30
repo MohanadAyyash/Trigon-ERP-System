@@ -34,10 +34,38 @@ function copilotRecordCard(row, labels = {}) {
     <dl>${fields.map(([key, val]) => `<div><dt>${copilotEscape(labels[key] || key)}</dt><dd>${copilotEscape(value(val))}</dd></div>`).join('')}</dl></article>`;
 }
 
-window.TrigonCopilotWidget = { escapeHtml: copilotEscape, recordCardHtml: copilotRecordCard };
+// the Claude assistant writes light markdown: everything is escaped first, then only **bold**, `code`, headings and lists are shown
+function copilotAnswerHtml(text) {
+  const inline = s => s.replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>').replace(/`([^`\n]+)`/g, '<code>$1</code>');
+  const out = []; let list = null;
+  for (const raw of copilotEscape(text).split('\n')) {
+    const m = /^\s*(?:[-*•]|(\d+)[.)])\s+(.*)$/.exec(raw), h = /^#{1,4}\s+(.*)$/.exec(raw);
+    if (m) { const tag = m[1] ? 'ol' : 'ul'; if (list !== tag) { if (list) out.push(`</${list}>`); out.push(`<${tag}>`); list = tag; } out.push(`<li>${inline(m[2])}</li>`); continue; }
+    if (list) { out.push(`</${list}>`); list = null; }
+    out.push(h ? `<b class="tc-h">${inline(h[1])}</b>` : inline(raw), '\n');
+  }
+  if (list) out.push(`</${list}>`);
+  return out.join('').replace(/\n+$/, '');
+}
+const COPILOT_DRAFTS = { quote: ['مسودة عرض سعر', 'Quotation draft'], purchase_order: ['مسودة أمر شراء', 'Purchase order draft'] };
+function copilotActionHtml(action, key) {
+  const label = COPILOT_DRAFTS[action && action.type];
+  if (!label) return '';
+  const n = Array.isArray(action.preset?.items) ? action.preset.items.length : 0;
+  return `<div class="tc-draft"><span>${copilotEscape(tr(...label))} · ${n} ${tr('بند', n === 1 ? 'line' : 'lines')}</span>
+    <button type="button" class="btn sm" data-draft="${copilotEscape(key)}">${tr('افتح للمراجعة والحفظ', 'Open to review and save')}</button></div>`;
+}
+// opens the normal form, filled in; nothing is saved until the user presses Save there (with all the usual checks)
+function copilotOpenDraft(action) {
+  const preset = action && action.preset && typeof action.preset === 'object' ? action.preset : {};
+  if (action?.type === 'quote' && typeof docModal === 'function') return docModal('quotes', null, preset);
+  if (action?.type === 'purchase_order' && typeof window.poModal === 'function') return window.poModal(null, preset);
+}
+
+window.TrigonCopilotWidget = { escapeHtml: copilotEscape, recordCardHtml: copilotRecordCard, answerHtml: copilotAnswerHtml, actionHtml: copilotActionHtml, openDraft: copilotOpenDraft };
 
 (() => {
-  const state = { userId: null, open: false, minimized: false, memoryMode: false, conversationId: null,
+  const state = { limit: 1000, assistant: false, userId: null, open: false, minimized: false, memoryMode: false, conversationId: null,
     conversations: [], messages: [], prompts: null, loading: false, pendingQuestion: '', error: '', memory: null };
   const root = () => document.getElementById('copilot-root');
   const userKey = suffix => `trigon-copilot-${suffix}-${state.userId}`;
@@ -53,6 +81,7 @@ window.TrigonCopilotWidget = { escapeHtml: copilotEscape, recordCardHtml: copilo
     approval_queue: ['طلبات اعتماد الصرف', 'Spend approval queue'],
     sync_failures: ['إخفاقات مزامنة SharePoint', 'SharePoint sync failures'],
     help: ['المواضيع المدعومة', 'Supported topics'],
+    assistant: ['مساعد Trigon', 'Trigon Assistant'],
     clarification: ['توضيح مطلوب', 'Clarification needed'],
   };
   const fieldLabels = {
@@ -122,8 +151,10 @@ window.TrigonCopilotWidget = { escapeHtml: copilotEscape, recordCardHtml: copilo
       <div>${copilotEscape(item.question)}</div><time>${copilotEscape(time(item.created_at))}</time></div>
       <section class="tc-assistant" dir="${direction(item.answer)}">
         <div class="tc-label">${copilotEscape(topic)} · ${copilotEscape(time(item.created_at))}</div>
-        ${item.intent && !['help', 'clarification'].includes(item.intent) ? `<div class="tc-generated">${tr('شرح مولّد من بيانات ERP المصرح بها', 'Generated explanation from authorized ERP data')}</div>` : ''}
-        <div class="tc-answer">${copilotEscape(item.answer)}</div>
+        ${item.intent === 'assistant' ? `<div class="tc-generated">${tr('إجابة بالذكاء الاصطناعي — راجع الأرقام المهمة في النظام', 'AI answer — check important figures in the ERP')}</div>`
+          : item.intent && !['help', 'clarification'].includes(item.intent) ? `<div class="tc-generated">${tr('شرح مولّد من بيانات ERP المصرح بها', 'Generated explanation from authorized ERP data')}</div>` : ''}
+        <div class="tc-answer">${item.intent === 'assistant' ? copilotAnswerHtml(item.answer) : copilotEscape(item.answer)}</div>
+        ${(item.actions || []).map((action, i) => copilotActionHtml(action, `${state.messages.indexOf(item)}:${i}`)).join('')}
         ${item.data?.length ? `<div class="tc-facts"><b>${tr('حقائق ERP المصرح بها', 'Authorized ERP facts')}</b>${records}</div>` : ''}
         ${item.id ? `<div class="tc-feedback"><span>${tr('هل كانت الإجابة مفيدة؟', 'Was this answer helpful?')}</span>
           <button type="button" class="btn sec sm" data-feedback="${item.id}" data-rating="helpful" aria-label="${tr('إجابة مفيدة', 'Helpful answer')}">${tr('نعم', 'Yes')}</button>
@@ -187,12 +218,12 @@ window.TrigonCopilotWidget = { escapeHtml: copilotEscape, recordCardHtml: copilo
               <p>${tr('كيف أستطيع مساعدتك؟', 'How can I help?')}</p><div class="tc-chips">${suggested().map(item =>
                 `<button type="button" class="btn sec sm" data-prompt="${copilotEscape(tr(...item.label))}">${copilotEscape(tr(...item.label))}</button>`).join('')}</div></div>`}
             ${state.pendingQuestion ? `<div class="tc-user" dir="${direction(state.pendingQuestion)}"><div>${copilotEscape(state.pendingQuestion)}</div></div>` : ''}
-            ${state.loading ? `<div class="tc-typing" role="status"><span></span><span></span><span></span>${tr('جارٍ التحقق…', 'Checking…')}</div>` : ''}
+            ${state.loading ? `<div class="tc-typing" role="status"><span></span><span></span><span></span>${state.assistant ? tr('يفكّر…', 'Thinking…') : tr('جارٍ التحقق…', 'Checking…')}</div>` : ''}
             ${state.error ? `<div class="tc-error" role="alert">${copilotEscape(state.error)}</div>` : ''}
           </div>
-          <form id="tc-form" class="tc-compose"><textarea id="tc-input" maxlength="1000" rows="2"
-            placeholder="${tr('اكتب سؤالك…', 'Ask a question…')}" aria-label="${tr('اكتب سؤالك', 'Ask a question')}" ${state.loading ? 'disabled' : ''}></textarea>
-            <div class="tc-compose-row"><span id="tc-counter">0 / 1000</span>
+          <form id="tc-form" class="tc-compose"><textarea id="tc-input" maxlength="${state.limit}" rows="2"
+            placeholder="${state.assistant ? tr('اسأل، ناقش، أو اطلب مسودة…', 'Ask, discuss, or ask for a draft…') : tr('اكتب سؤالك…', 'Ask a question…')}" aria-label="${tr('اكتب سؤالك', 'Ask a question')}" ${state.loading ? 'disabled' : ''}></textarea>
+            <div class="tc-compose-row"><span id="tc-counter">0 / ${state.limit}</span>
               <button type="submit" class="btn" id="tc-send" ${state.loading ? 'disabled' : ''}>${tr('إرسال', 'Send')}</button></div>
           </form>`}
       </section>` : ''}`;
@@ -210,13 +241,17 @@ window.TrigonCopilotWidget = { escapeHtml: copilotEscape, recordCardHtml: copilo
     document.querySelectorAll('[data-prompt]').forEach(button => button.onclick = () => {
       const input = document.getElementById('tc-input'); input.value = button.dataset.prompt; input.focus(); updateCounter();
     });
+    document.querySelectorAll('[data-draft]').forEach(button => button.onclick = () => {
+      const [m, i] = button.dataset.draft.split(':').map(Number);
+      Promise.resolve(copilotOpenDraft(state.messages[m]?.actions?.[i])).catch(() => {});
+    });
     document.querySelectorAll('[data-feedback]').forEach(button => button.onclick = async () => {
       button.disabled = true;
       try { await jsonRequest('POST', 'copilot/feedback', { history_id: Number(button.dataset.feedback), rating: button.dataset.rating }); }
       catch (error) { state.error = friendlyError(error); paint(); }
     });
     const input = document.getElementById('tc-input');
-    const updateCounter = () => { const counter = document.getElementById('tc-counter'); if (counter) counter.textContent = `${Array.from(input.value).length} / 1000`; };
+    const updateCounter = () => { const counter = document.getElementById('tc-counter'); if (counter) counter.textContent = `${Array.from(input.value).length} / ${state.limit}`; };
     input.addEventListener('input', updateCounter);
     input.addEventListener('keydown', event => {
       if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); document.getElementById('tc-form').requestSubmit(); }
@@ -332,6 +367,7 @@ window.TrigonCopilotWidget = { escapeHtml: copilotEscape, recordCardHtml: copilo
     let status;
     try { status = await jsonRequest('GET', 'copilot/status'); } catch { status = null; }
     if (!status?.enabled) { COPILOT_AVAILABLE = false; host.innerHTML = ''; state.userId = null; return; }
+    state.assistant = status.mode === 'assistant'; state.limit = state.assistant ? 4000 : 1000;   // Claude: a conversation, longer messages
     const changedUser = state.userId !== ME.id;
     if (changedUser) {
       state.userId = ME.id; state.open = localStorage.getItem(userKey('open')) === '1'; state.minimized = false;

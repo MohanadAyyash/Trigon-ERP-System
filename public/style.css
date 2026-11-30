@@ -147,6 +147,8 @@ td.n,.totals div span:last-child{font-family:"IBM Plex Mono","IBM Plex Sans Arab
 .tc-user time{display:block;text-align:end;font-size:10px;opacity:.72;margin-top:5px}
 .tc-label,.tc-generated{font-size:10px;color:#8A8578;margin-bottom:6px}
 .tc-answer{white-space:pre-wrap;overflow-wrap:anywhere}
+.tc-answer ul,.tc-answer ol{margin:4px 0;padding-inline-start:20px;white-space:normal}.tc-answer li{margin:2px 0;white-space:pre-wrap}.tc-answer code{font-size:12px;background:rgba(0,0,0,.05);padding:0 3px;border-radius:3px}.tc-answer .tc-h{display:block;margin-top:6px}
+.tc-draft{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px;padding:8px 10px;border:1px solid #D6D2C8;border-radius:8px;font-size:12px}
 .tc-generated{margin-top:7px;padding-top:6px;border-top:1px solid #D6D2C8}
 .tc-facts{margin-top:9px;padding-top:7px;border-top:2px solid #1F3A5F;font-size:12px}
 .tc-record{margin-top:7px;padding:8px;border:1px solid #D6D2C8;border-radius:8px;background:#fff;font-size:11px}
