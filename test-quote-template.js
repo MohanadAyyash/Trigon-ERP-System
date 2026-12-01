@@ -70,6 +70,13 @@ server.listen(0, async () => {
     const keep = process.env.LETTERHEAD_A_SVG; process.env.LETTERHEAD_A_SVG = path.join(process.env.DATA_DIR, 'missing.svg'); delete require.cache[require.resolve('./lib/quote-sub')];
     const qs = require('./lib/quote-sub'); assert.throws(() => qs.subQuotePage({ S: {}, brand: () => null, doc }), e => e.status === 503 && /Letterhead A background is not installed/.test(e.message));
     process.env.LETTERHEAD_A_SVG = keep;
+    // the approved Letterhead A (assets/letterhead) is the one used when no other file is named
+    delete process.env.LETTERHEAD_A_SVG; delete require.cache[require.resolve('./lib/quote-sub')];
+    const real = require('./lib/quote-sub').letterheadA(), file = path.join(__dirname, 'assets', 'letterhead', 'TRIGON-Letterhead-A_background.svg');
+    assert.ok(fs.existsSync(path.join(__dirname, 'assets', 'letterhead', 'TRIGON-Letterhead-A_background.pdf')), 'the approved PDF is kept with it');
+    assert.equal(real, 'data:image/svg+xml;base64,' + fs.readFileSync(file).toString('base64'), 'default background: assets/letterhead/TRIGON-Letterhead-A_background.svg');
+    assert.match(fs.readFileSync(file, 'utf8'), /viewBox="0 0 594\.9\d* 841\.9\d*"/, 'one A4 page');
+    process.env.LETTERHEAD_A_SVG = keep; delete require.cache[require.resolve('./lib/quote-sub')];
     assert.deepEqual(notesBlocks('Basis:\n- one\n• two\nPermits:\n1) three'), [{ head: 'Basis', items: ['one', 'two'] }, { head: 'Permits', items: ['three'] }]);
     console.log('✔ template by role: Subcontractor → brand template (letterhead background, cover, BOQ, notes, signer); switched to Main Contractor → the existing template, unchanged; rate-only lines ("—" / "Rate only") outside the totals; no internal figures; a missing letterhead file is refused clearly');
 
