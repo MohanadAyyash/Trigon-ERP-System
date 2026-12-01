@@ -40,18 +40,22 @@ CREATE TABLE IF NOT EXISTS site_reports(id INTEGER PRIMARY KEY, project_id INTEG
 CREATE TABLE IF NOT EXISTS audit_log(id INTEGER PRIMARY KEY, ts TEXT, user TEXT, action TEXT, tbl TEXT, rec INTEGER, detail TEXT);
 `);
 const addCol = (t, c, d) => { if (!db.prepare(`PRAGMA table_info(${t})`).all().some(x => x.name === c)) db.exec(`ALTER TABLE ${t} ADD COLUMN ${c} ${d}`); };
-[['quotes','attention','TEXT'],['quotes','location','TEXT'],['quotes','plot_no','TEXT'],['quotes','noc_ref','TEXT'],['quotes','scope','TEXT'],['quotes','contract_basis','TEXT'],['quotes','payment_terms','TEXT'],['users','totp_secret','TEXT'],['sessions','method','TEXT'],['users','totp_on','INTEGER DEFAULT 0'],['users','totp_last','INTEGER DEFAULT 0'],['users','display_name','TEXT'],['users','job_title','TEXT'],['users','mobile','TEXT'],['users','employee_id','INTEGER'],['payments','reconciled','INTEGER DEFAULT 0'],['users','role',"TEXT DEFAULT 'admin'"],['projects','retention_pct','REAL DEFAULT 0'],['parties','bank_name','TEXT'],['parties','iban','TEXT'],['projects','emirate',"TEXT DEFAULT 'dubai'"],['invoices','kind',"TEXT DEFAULT 'invoice'"],['invoices','original_id','INTEGER'],['invoices','voided','INTEGER DEFAULT 0'],['invoices','void_reason','TEXT'],['payments','cheque_date','TEXT'],['payments','cheque_status',"TEXT DEFAULT 'cleared'"]].forEach(a => addCol(...a));
+[['quotes','attention','TEXT'],['quotes','location','TEXT'],['quotes','plot_no','TEXT'],['quotes','noc_ref','TEXT'],['quotes','scope','TEXT'],['quotes','contract_basis','TEXT'],['quotes','payment_terms','TEXT'],['quotes','contract_role',"TEXT DEFAULT 'main'"],['quotes','materials','TEXT'],['quotes','cover_title','TEXT'],['quotes','cover_subtitle','TEXT'],['projects','contract_role','TEXT'],['users','totp_secret','TEXT'],['sessions','method','TEXT'],['users','totp_on','INTEGER DEFAULT 0'],['users','totp_last','INTEGER DEFAULT 0'],['users','display_name','TEXT'],['users','job_title','TEXT'],['users','mobile','TEXT'],['users','employee_id','INTEGER'],['payments','reconciled','INTEGER DEFAULT 0'],['users','role',"TEXT DEFAULT 'admin'"],['projects','retention_pct','REAL DEFAULT 0'],['parties','bank_name','TEXT'],['parties','iban','TEXT'],['projects','emirate',"TEXT DEFAULT 'dubai'"],['invoices','kind',"TEXT DEFAULT 'invoice'"],['invoices','original_id','INTEGER'],['invoices','voided','INTEGER DEFAULT 0'],['invoices','void_reason','TEXT'],['payments','cheque_date','TEXT'],['payments','cheque_status',"TEXT DEFAULT 'cleared'"]].forEach(a => addCol(...a));
 
+const CONTRACT_ROLES = ['main', 'sub'];
 // Editable columns per table (whitelist) and numeric columns
 const bad = m => { const e = new Error(m); e.status = 400; throw e; };
 const TABLES = {
   parties:  { cols: ['type','name','trn','phone','email','address','notes','bank_name','iban'],
     check: r => { if (r.trn && !C.validTrn(r.trn)) bad('TRN must be 15 digits'); if (r.iban && !C.validIban(r.iban)) bad('Invalid UAE IBAN'); } },
-  projects: { cols: ['code','name','client_id','location','emirate','contract_value','retention_pct','start_date','end_date','status','notes'], num: ['contract_value','retention_pct'] },
+  projects: { cols: ['code','name','client_id','location','emirate','contract_value','retention_pct','start_date','end_date','status','notes','contract_role'], num: ['contract_value','retention_pct'],
+    check: r => { if ('contract_role' in r) { if (r.contract_role === '' || r.contract_role == null) r.contract_role = null; else if (!CONTRACT_ROLES.includes(r.contract_role)) bad('Contract role must be main or sub'); } } },
   boq_items: { cols: ['project_id','section','description','unit','qty','rate','cost_rate','done_pct'], num: ['qty','rate','cost_rate','done_pct'], check: r => { if (r.done_pct !== undefined && (r.done_pct < 0 || r.done_pct > 100)) bad('Completion % must be between 0 and 100'); } },
   variations: { cols: ['project_id','number','date','description','amount','status'], num: ['amount'] },
   site_reports: { cols: ['project_id','date','weather','labour_count','work_done','issues','notes'], num: ['labour_count'] },
-  quotes:   { cols: ['number','date','client_id','project_name','validity_days','status','items','vat_pct','notes','terms','attention','location','plot_no','noc_ref','scope','contract_basis','payment_terms'], num: ['validity_days','vat_pct'], json: ['items'], prefix: 'QT' },
+  // contract_role: TRIGON as main contractor (the standard quotation print) or as subcontractor (the brand template on Letterhead A)
+  quotes:   { cols: ['number','date','client_id','project_name','validity_days','status','items','vat_pct','notes','terms','attention','location','plot_no','noc_ref','scope','contract_basis','payment_terms','contract_role','materials','cover_title','cover_subtitle'], num: ['validity_days','vat_pct'], json: ['items'], prefix: 'QT',
+    check: r => { if ('contract_role' in r && !CONTRACT_ROLES.includes(r.contract_role)) bad('Contract role is required: main (Main Contractor) or sub (Subcontractor)'); } },
   invoices: { cols: ['number','date','due_date','project_id','items','vat_pct','retention_pct','notes'], num: ['vat_pct','retention_pct'], json: ['items'], prefix: 'INV' },
   bills:    { cols: ['date','party_id','project_id','category','description','amount','vat_amount','reference'], num: ['amount','vat_amount'] },
   payments: { cols: ['kind','date','amount','method','reference','invoice_id','bill_id','is_retention','notes','cheque_date','cheque_status','bank_account_id'], num: ['amount'] },
@@ -829,8 +833,8 @@ async function api(req, res, url) {
     if (!q) return send(res, 404, { error: 'not found' });
     if (q.project_id) return send(res, 400, { error: 'already converted' });
     const code = nextNumber('projects', 'PRJ', 'code');
-    const r = db.prepare('INSERT INTO projects(code,name,client_id,contract_value,start_date,status) VALUES(?,?,?,?,?,?)')
-      .run(code, q.project_name || q.number, q.client_id, q.subtotal, today(), 'active');
+    const r = db.prepare('INSERT INTO projects(code,name,client_id,contract_value,start_date,status,contract_role) VALUES(?,?,?,?,?,?,?)')
+      .run(code, q.project_name || q.number, q.client_id, q.subtotal, today(), 'active', q.contract_role === 'sub' ? 'sub' : 'main');
     const ins = db.prepare('INSERT INTO boq_items(project_id,section,description,unit,qty,rate) VALUES(?,?,?,?,?,?)');
     for (const i of q.items) ins.run(r.lastInsertRowid, i.provisional ? 'Provisional items' : String(i.section || ''), i.description, i.unit || '', +i.qty || 0, +i.rate || 0);
     db.prepare("UPDATE quotes SET status='accepted', project_id=? WHERE id=?").run(r.lastInsertRowid, q.id);
@@ -886,6 +890,8 @@ async function api(req, res, url) {
     const guardInvoice = () => { const st = getSettings(); if (a === 'invoices' && st.vat_registered !== '0' && !C.validTrn(st.trn)) bad('Enter your company TRN (15 digits) in Settings before issuing tax invoices'); };
     if (method === 'POST') {
       const row = clean(a, await readBody(req));
+      // a new quotation without a contract role takes its project's (same project name), else Main Contractor
+      if (a === 'quotes' && (row.contract_role == null || row.contract_role === '')) row.contract_role = (row.project_name && db.prepare("SELECT contract_role FROM projects WHERE lower(trim(name))=lower(trim(?)) AND contract_role IN ('main','sub') ORDER BY id DESC").get(row.project_name)?.contract_role) || 'main';
       guardInvoice(); spec.check?.(row);
       if (a === 'payments') checkPayment(row, null);
       if (a === 'invoices' && row.number && db.prepare('SELECT 1 FROM invoices WHERE number=?').get(row.number)) bad(`Invoice number ${row.number} already exists`);

@@ -1,5 +1,6 @@
 // Printable documents with letterhead: HTML (browser print) and PDF (headless Chrome/Edge).
-const { page, cover, bi, money, CSP, esc, cleanReportHtml } = require('../lib/render');
+const { page, cover, bi, money, CSP, esc, cleanReportHtml, AUTOPRINT } = require('../lib/render');
+const { subQuotePage } = require('../lib/quote-sub');
 const { htmlToPdf } = require('../lib/pdf');
 const crypto = require('node:crypto');
 
@@ -42,7 +43,23 @@ module.exports = ctx => {
   ctx.renderers.invoices = docRenderer('invoices');
   ctx.renderers.quotes = docRenderer('quotes');
 
+  // the person who issues a quotation signs it (profile: name, job title, mobile; e-mail of the linked Microsoft account, else the company's)
+  const signerOf = (me, S) => {
+    const u = me && me.id ? ctx.db.prepare('SELECT username,display_name,job_title,mobile FROM users WHERE id=?').get(me.id) : null;
+    if (!u) return {};
+    let mail = ''; try { mail = ctx.db.prepare('SELECT email FROM m365_connections WHERE user_id=?').get(me.id)?.email || ''; } catch { /* no Microsoft link table */ }
+    return { name: u.display_name || u.username, title: u.job_title, contact: [mail || S.email, u.mobile].filter(Boolean).join(' · ') };
+  };
   ctx.renderPage = (kind, id, me, autoprint = false, q) => {
+    // a quotation where TRIGON is the subcontractor prints on the brand template (Letterhead A); every other one as before
+    if (kind === 'quotes') {
+      const doc = enrich().quotes.find(x => x.id === id);
+      if (doc && doc.contract_role === 'sub') {
+        if (doc.voided) bad('Voided documents cannot be printed');
+        const S = getSettings();
+        return { html: subQuotePage({ S, brand: ctx.brand, doc, signer: signerOf(me, S), autoprint: autoprint ? `<script>${AUTOPRINT}</script>` : '' }), filename: String(doc.number || 'quotation').replace(/[\/]/g, '-') };
+      }
+    }
     const r = ctx.renderers[kind]; if (!r) { const e = new Error('not found'); e.status = 404; throw e; }
     const out = r(id, me, q);
     return { html: page({ S: getSettings(), brand: ctx.brand, autoprint, ...out }), filename: out.filename || kind };
