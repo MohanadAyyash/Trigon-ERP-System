@@ -132,6 +132,18 @@ server.listen(0, async () => {
     ctx.db.prepare("UPDATE users SET disabled=1 WHERE username='site1'").run(); assert.equal((await rpc('ping', {}, ts.access_token)).s, 403, 'a disabled user: stops at once');
     process.env.MCP_ENABLED = '0'; assert.equal((await rpc('ping', {}, ts.access_token)).s, 404, 'switched off: gone');
     console.log('✔ refresh tokens rotate (old ones stop); connections listed (own / all for an administrator) and disconnected; off the allowlist, disabled or switched off stops at once');
+    // ---- the app's service worker leaves the connector's pages to the server (else the browser shows the cached app: a blank page) ----
+    {
+      const vm = require('vm'), on = {}, o = 'https://erp.example.test';
+      const sw = { self: { addEventListener: (t, f) => { on[t] = f; }, registration: { scope: o + '/' }, clients: {} }, location: { origin: o }, URL, Response, Promise,
+        caches: { match: async () => new Response('<cached app page>'), open: async () => ({ match: async () => null, put() {} }), keys: async () => [] }, fetch: async () => new Response('network') };
+      vm.runInNewContext(fs.readFileSync(path.join(__dirname, 'public', 'sw.js'), 'utf8'), sw);
+      const taken = (p, mode = 'navigate') => { let r = false; on.fetch({ request: { method: 'GET', mode, url: o + p }, respondWith() { r = true; } }); return r; };
+      for (const p of ['/oauth/authorize?response_type=code&client_id=x', '/oauth/token', '/mcp', '/.well-known/oauth-authorization-server', '/.well-known/oauth-protected-resource'])
+        { assert.equal(taken(p), false, 'the service worker leaves ' + p + ' to the server'); assert.equal(taken(p, 'cors'), false, p); }
+      assert.equal(taken('/'), true, 'control: the app itself still opens from the cache');
+    }
+    console.log('✔ the app\'s service worker never answers /oauth/, /mcp or /.well-known/ itself (the consent page is not replaced by the cached app)');
     console.log('\nMCP TESTS PASSED');
   } catch (e) { console.error(e); process.exitCode = 1; }
   finally { server.close(); setTimeout(() => process.exit(process.exitCode || 0), 100); }
