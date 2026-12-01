@@ -2198,4 +2198,12 @@ In **My memory**, you can say “remember that …” or “تذكّر أن …�
 - Answers are AI-generated: check important figures in the ERP before you rely on them. Tax, labour and contract answers are general guidance; confirm with the accountant when it matters.
 - Messages can be up to 4,000 characters. Questions and the data the assistant reads to answer them are sent to Anthropic (the company that makes Claude).
 
+**Claude connector:** when the administrator turns it on (`MCP_ENABLED`, the public address `MCP_PUBLIC_URL` and the allowed users), a **Claude connector** card in Settings shows an address like `https://…/mcp`.
+1. In Claude: **Settings → Connectors → Add custom connector**, paste the address.
+2. The ERP's approval page opens: be signed in to the ERP in the same browser, then press **Allow**.
+3. Start a new chat in Claude. Claude works with your own permissions: it reads everything your account can open (IBAN, Emirates ID and passport numbers hidden), and creates and changes directly: clients & suppliers, projects, quotations, tasks, site reports, variations, BOQ lines, RFQs, purchase orders as drafts, notes, tenders, stock items.
+- It cannot: delete, issue tax invoices, record payments or supplier bills, post journals, run payroll or HR, approve, send, convert or void. Those stay with you in the ERP.
+- Every change is in the **audit log** under your name, marked "[via Claude]": review it there.
+- **Disconnect** from the Claude connector card in Settings (an administrator sees every connection). Disabling a user or removing them from the list stops it at once.
+
 If Copilot is missing from the menu, it is disabled or your user/role is not on the administrator's allowlist. Do not send sensitive information in a question. The feature must not be enabled with a production provider until Trigon approves the Azure region, residency, provider data-handling terms, and rollout allowlists. See [COPILOT.md](COPILOT.md).

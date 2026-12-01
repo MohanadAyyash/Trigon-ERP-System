@@ -941,52 +941,12 @@ How to work:
   // erp_read: the user's own session asks this server for the page, so every route keeps its own role, project and record checks
   // (nothing is widened). GET only, JSON only, a list of readable areas; secrets are always removed, personal identifiers masked unless
   // COPILOT_AGENT_PERSONAL_DATA=1. Off with COPILOT_AGENT_FULL_READ=0.
-  const READ_AREAS = new Set(['projects', 'employees', 'parties', 'tasks', 'bills', 'invoices', 'boq_items', 'bank_accounts', 'staff_statements', 'partners',
-    'claims', 'accounts', 'variations', 'site_reports', 'quotes', 'purchase_orders', 'project-summary', 'hr', 'documents', 'attendance', 'vat', 'tenders',
-    'subcontracts', 'sub_certs', 'stock_moves', 'stock_items', 'statement', 'spend-approvals', 'schedule', 'rfqs', 'petty_topups', 'petty_requests',
-    'petty_custody', 'period', 'payroll', 'payments', 'notes', 'ledger', 'journal_entries', 'hire', 'fixed_assets', 'financials', 'expense_claims',
-    'equipment', 'einvoice', 'dashboard', 'corporate-tax', 'compliance', 'cheques', 'cashflow', 'bank_guarantees', 'bank', 'approvals', 'aging', 'audit', 'me']);
-  const SECRET_KEY = /pass(word)?|hash|salt|token|secret|api_?key|webhook|cookie|totp|otp|private|signature|credential|session|^sid$/i;
-  const PERSONAL_KEY = /iban|emirates_?id|passport|bank_?account|account_?no|account_?number|routing|person_code|labou?r_?card|visa_?no|uid_?no/i;
-  function scrub(v, depth = 0) {
-    if (depth > 10) return null;
-    if (Array.isArray(v)) return v.map(x => scrub(x, depth + 1));
-    if (typeof v === 'string') return /^data:[\w/+.-]+;base64,/.test(v) ? '[file]' : v.length > 4000 ? v.slice(0, 4000) + '…' : v;
-    if (!v || typeof v !== 'object') return v;
-    const out = {};
-    for (const [k, x] of Object.entries(v)) {
-      if (SECRET_KEY.test(k)) continue;
-      if (PERSONAL_KEY.test(k) && process.env.COPILOT_AGENT_PERSONAL_DATA !== '1') { out[k] = x == null || x === '' ? x : '[masked]'; continue; }
-      out[k] = scrub(x, depth + 1);
-    }
-    return out;
-  }
-  function fit(data, max = 60000) {
-    if (JSON.stringify(data).length <= max) return data;
-    if (Array.isArray(data)) { let n = data.length; while (n > 1 && JSON.stringify(data.slice(0, n)).length > max) n = Math.floor(n * 0.7); return { total: data.length, returned: n, rows: data.slice(0, n) }; }
-    if (data && typeof data === 'object') { const out = {}; for (const [k, x] of Object.entries(data)) out[k] = Array.isArray(x) || (x && typeof x === 'object') ? fit(x, Math.floor(max / Math.max(1, Object.keys(data).length))) : x; return out; }
-    return String(data).slice(0, max);
-  }
+  const access = require('../lib/erp-access');
+  const scrub = v => access.scrub(v, process.env.COPILOT_AGENT_PERSONAL_DATA === '1');
   async function erpRead(req, input) {
     if (process.env.COPILOT_AGENT_FULL_READ === '0') throw fail(403, 'Full reading is turned off by the administrator');
-    const p = String(input.path || '').trim().replace(/^\/?(api\/)?/, '').replace(/\/+$/, '');
-    if (!/^[a-z0-9_-]+(\/[a-z0-9_-]+){0,3}$/i.test(p) || !READ_AREAS.has(p.split('/')[0]) || /(^|\/)(pdf|file|download|export|backup|print|doc)(\/|$)/i.test(p)) throw fail(400, 'That page cannot be read by the assistant');
     if (!req || !/(?:^|;\s*)sid=/.test(req.headers.cookie || '')) throw fail(403, 'Full reading needs a signed-in ERP session');
-    const qs = new URLSearchParams();
-    for (const [k, v] of Object.entries(input.params && typeof input.params === 'object' ? input.params : {}).slice(0, 12)) if (/^[a-z0-9_]{1,40}$/i.test(k) && ['string', 'number', 'boolean'].includes(typeof v)) qs.set(k, String(v).slice(0, 200));
-    const port = req.socket && req.socket.localPort;
-    let r;
-    try {
-      r = await fetch(`http://127.0.0.1:${port}/api/${p}${qs.size ? '?' + qs : ''}`, { method: 'GET', redirect: 'error', signal: AbortSignal.timeout(20000), headers: { cookie: req.headers.cookie, accept: 'application/json' } });
-    } catch { throw fail(502, 'The page could not be read'); }
-    if (r.status === 401 || r.status === 403) throw fail(403, 'The user\'s role cannot open this page');
-    if (r.status === 404) throw fail(404, 'No such page or record');
-    if (!r.ok) throw fail(502, `The page returned an error (${r.status})`);
-    if (!/application\/json/i.test(r.headers.get('content-type') || '')) throw fail(400, 'That page is not data the assistant can read');
-    const raw = await r.text();
-    if (raw.length > 5e6) throw fail(413, 'That page is too large; narrow it with params');
-    let data; try { data = JSON.parse(raw); } catch { throw fail(502, 'The page returned unreadable data'); }
-    return fit(scrub(data));
+    return access.read({ port: req.socket && req.socket.localPort, cookie: req.headers.cookie }, input, process.env.COPILOT_AGENT_PERSONAL_DATA === '1');
   }
   function agentExecute(user, name, input, found) {
     const tool = AGENT_TOOLS.find(t => t.name === name);
@@ -1387,6 +1347,7 @@ How to work:
   }
 
   ctx.copilotHandle = handle;
-  ctx.copilotScrub = scrub;                                          // for tests: what erp_read removes / masks
+  ctx.copilotScrub = scrub;
+  ctx.guideSearch = guideSearch;                                      // the user guide, also for the Claude connector (MCP)                                          // for tests: what erp_read removes / masks
   return {};
 };
