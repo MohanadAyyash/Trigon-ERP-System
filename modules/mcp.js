@@ -42,7 +42,9 @@ module.exports = ctx => {
 
   const json = (res, status, body, headers = {}) => { res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...headers }); res.end(JSON.stringify(body)); return true; };
   const html = (res, status, body) => {
-    res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'" });
+    // form-action is also checked by the browser on the redirect after "Allow", so Claude's callback origins must be listed (only those)
+    const back = [...new Set(redirects().map(u => { try { return new URL(u).origin; } catch { return null; } }).filter(o => o && /^https:\/\/[\w.-]+$/.test(o)))].join(' ');
+    res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Security-Policy': `default-src 'none'; style-src 'unsafe-inline'; form-action 'self' ${back}; frame-ancestors 'none'` });
     res.end(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Trigon ERP · Claude</title><style>body{font:15px/1.5 system-ui,Arial;color:#1F3A5F;max-width:520px;margin:40px auto;padding:0 16px}h1{font-size:20px}.box{border:1px solid #D6D2C8;border-radius:10px;padding:16px 18px}button{font:inherit;padding:9px 18px;border-radius:8px;border:1px solid #1F3A5F;background:#1F3A5F;color:#fff;cursor:pointer}button.sec{background:#fff;color:#1F3A5F}ul{padding-left:20px}.muted{color:#8A8578;font-size:13px}</style></head><body>${body}</body></html>`); return true;
   };
   const readBody = (req, max = 64 * 1024) => new Promise((ok, no) => { let n = 0; const c = []; req.on('data', d => { n += d.length; if (n > max) { no(Object.assign(new Error('too large'), { status: 413 })); req.destroy(); } else c.push(d); }); req.on('end', () => ok(Buffer.concat(c).toString('utf8'))); req.on('error', no); });
