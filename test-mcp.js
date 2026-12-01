@@ -50,6 +50,10 @@ server.listen(0, async () => {
       const q = new URLSearchParams({ response_type: 'code', client_id: client.client_id, redirect_uri: CB, code_challenge: challenge, code_challenge_method: 'S256', state: 'st-' + who, scope: 'erp' });
       const page = await req(who, 'GET', '/oauth/authorize?' + q); assert.equal(page.s, 200, page.text.slice(0, 200));
       const id = /name="request" value="([^"]+)"/.exec(page.text)[1];
+      // the browser enforces the page's form-action on the redirect to Claude: Claude's address must be allowed there, or "Allow" is blocked
+      const csp = page.h.get('content-security-policy'), fa = /form-action ([^;]+)/.exec(csp)[1].split(/\s+/);
+      assert.ok(fa.includes("'self'") && fa.includes('https://claude.ai') && fa.includes('https://claude.com'), 'form-action allows Claude\'s callback: ' + csp);
+      assert.ok(!fa.includes('*') && !fa.some(x => /^https?:$/.test(x)), 'and nothing wider');
       const r = await formPost(who, '/oauth/authorize', { request: id, decision: 'allow' }); assert.equal(r.s, 302);
       const loc = new URL(r.h.get('location')); assert.equal(loc.origin + loc.pathname, CB); assert.equal(loc.searchParams.get('state'), 'st-' + who);
       return { code: loc.searchParams.get('code'), verifier };
