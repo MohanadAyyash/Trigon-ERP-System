@@ -367,10 +367,13 @@ PAGES.parties = () => crud({ title: tr('العملاء والموردون', 'Cli
 
 const partyOpts = async types => refOpts((await api('GET', 'parties')).filter(p => !types || types.includes(p.type)), p => p.name);
 
+// TRIGON's role on a job: decides the quotation print (main contractor: the standard one; subcontractor: the brand template)
+const CROLE = { main: ['مقاول رئيسي', 'Main Contractor'], sub: ['مقاول باطن', 'Subcontractor'] };
 const projectFields = async () => [
   { k: 'code', ar: 'رمز المشروع', en: 'Code', def: '' }, { k: 'name', ar: 'اسم المشروع', en: 'Project name', req: 1 },
   { k: 'client_id', ar: 'العميل', en: 'Client', type: 'select', options: await partyOpts(['client']) }, { k: 'location', ar: 'الموقع', en: 'Location' },
   { k: 'emirate', ar: 'الإمارة (لإقرار الضريبة)', en: 'Emirate (for VAT return)', type: 'select', options: Object.entries(EMIRATES).map(([k, v]) => [k, tr(...v)]) },
+  { k: 'contract_role', ar: 'دورنا في العقد (يُقترح لعروض الأسعار)', en: 'Our contract role (default for quotations)', type: 'select', options: [['', '—'], ...Object.entries(CROLE).map(([k, v]) => [k, tr(...v)])] },
   { k: 'contract_value', ar: 'قيمة العقد (بدون ضريبة)', en: 'Contract value (ex VAT)', type: 'number', def: 0 }, { k: 'retention_pct', ar: 'نسبة المحتجزات % (للفواتير)', en: 'Retention % (on invoices)', type: 'number', def: 0 },
   { k: 'status', ar: 'الحالة', en: 'Status', type: 'select', options: ['active', 'completed', 'hold', 'cancelled'].map(k => [k, tr(...STATUS[k])]) },
   { k: 'start_date', ar: 'تاريخ البدء', en: 'Start date', type: 'date' }, { k: 'end_date', ar: 'تاريخ الانتهاء', en: 'End date', type: 'date' },
@@ -500,14 +503,18 @@ const readItems = m => [...m.querySelectorAll('#items tr')].map(r => ({ descript
 async function docModal(kind, row, preset = {}) {
   const isQ = kind === 'quotes', e = itemsEditor(row?.items || (!row && Array.isArray(preset.items) ? preset.items : []), isQ);   // a draft's lines (assistant)
   const parties = await api('GET', 'parties'), projects = isQ ? [] : await api('GET', 'projects');
-  const r = row || { date: today(), vat_pct: S.vat_registered === '0' ? 0 : S.vat_pct || 5, retention_pct: 0, validity_days: 30, status: 'draft', terms: S.terms, ...preset };
+  const r = row || { date: today(), vat_pct: S.vat_registered === '0' ? 0 : S.vat_pct || 5, retention_pct: 0, validity_days: 30, status: 'draft', terms: S.terms, ...(isQ ? { contract_role: 'main' } : {}), ...preset };
   const head = isQ ? [
     { k: 'number', ar: 'رقم العرض', en: 'Quote no.', def: '' }, { k: 'date', ar: 'التاريخ', en: 'Date', type: 'date' },
     { k: 'client_id', ar: 'العميل', en: 'Client', type: 'select', options: refOpts(parties.filter(p => p.type === 'client'), p => p.name) },
     { k: 'project_name', ar: 'اسم المشروع', en: 'Project name' }, { k: 'validity_days', ar: 'صلاحية العرض (يوم)', en: 'Validity (days)', type: 'number' },
     { k: 'status', ar: 'الحالة', en: 'Status', type: 'select', options: ['draft', 'sent', 'accepted', 'rejected'].map(k => [k, tr(...STATUS[k])]) }, { k: 'vat_pct', ar: 'نسبة الضريبة %', en: 'VAT %', type: 'number' },
+    { k: 'contract_role', ar: 'دورنا في العقد (يحدد شكل الطباعة)', en: 'Contract role (sets the print layout)', type: 'select', req: 1, options: Object.entries(CROLE).map(([k, v]) => [k, tr(...v)]) },
     { k: 'attention', ar: 'عناية (اسم الشخص)', en: 'Attention (person)' }, { k: 'location', ar: 'موقع المشروع', en: 'Project location' }, { k: 'plot_no', ar: 'رقم القطعة', en: 'Plot no.' }, { k: 'noc_ref', ar: 'مرجع شهادة عدم الممانعة (NOC)', en: 'NOC reference' },
-    { k: 'scope', ar: 'نطاق العمل (يظهر في الغلاف)', en: 'Scope of work (on the cover)' }, { k: 'contract_basis', ar: 'أساس العقد (مثل: إعادة قياس)', en: 'Contract basis (e.g. re-measurable)' }
+    { k: 'scope', ar: 'نطاق العمل (يظهر في الغلاف)', en: 'Scope of work (on the cover)' }, { k: 'contract_basis', ar: 'أساس العقد (مثل: إعادة قياس)', en: 'Contract basis (e.g. re-measurable)' },
+    { k: 'materials', ar: 'المواد (مقاول باطن، مثل: توريد من المقاول الرئيسي)', en: 'Materials (subcontractor, e.g. free issue by Main Contractor)' },
+    { k: 'cover_title', ar: 'عنوان الغلاف: «Quotation for …» (مقاول باطن؛ فارغ = نطاق العمل)', en: 'Cover title: "Quotation for …" (subcontractor; empty = scope)' },
+    { k: 'cover_subtitle', ar: 'سطر تحت العنوان (مقاول باطن؛ فارغ = المشروع)', en: 'Line under the title (subcontractor; empty = project)' }
   ] : [
     { k: 'number', ar: 'رقم الفاتورة', en: 'Invoice no.' }, { k: 'date', ar: 'التاريخ', en: 'Date', type: 'date' },
     { k: 'project_id', ar: 'المشروع', en: 'Project', type: 'select', options: refOpts(projects, p => `${p.code || ''} ${p.name}`, false) },
@@ -530,6 +537,10 @@ async function docModal(kind, row, preset = {}) {
     <button class="btn sec" id="cancel">${tr('إغلاق', 'Close')}</button><span class="sp"></span>${row && isQ ? `<button class="btn bad" id="del">${tr('حذف', 'Delete')}</button>` : ''}${row && !isQ && !dead && ME.role === 'admin' ? `<button class="btn bad" id="void">${tr('إلغاء الفاتورة', 'Void')}</button>` : ''}</div>`, true);
   if (dead) m.querySelectorAll('input,select,textarea').forEach(x => x.disabled = true);
   bindDoc(m, e.row, 1, !isQ);
+  // a new quotation for a project that has a contract role takes it (until the user picks one)
+  if (isQ && !row) { const pn = m.querySelector('[name="project_name"]'), cr = m.querySelector('[name="contract_role"]'); let touched = false;
+    cr.addEventListener('change', () => { touched = true; });
+    pn.addEventListener('change', guard(async () => { if (touched) return; const p = (await api('GET', 'projects')).find(x => (x.name || '').trim().toLowerCase() === pn.value.trim().toLowerCase() && CROLE[x.contract_role]); if (p) cr.value = p.contract_role; })); }
   // quotations: import a bill of quantities (Excel / CSV / PDF) into the lines — previewed and checked first (boqimport.js)
   if (isQ && !dead && window.boqImportDialog && !(row && row.accepted_at)) {
     $('#addrow', m).insertAdjacentHTML('afterend', ` <button type="button" class="btn sec sm" id="boqimp" style="margin-top:6px">${ico('doc')} ${tr('استيراد BOQ (Excel / PDF)', 'Import BOQ (Excel / PDF)')}</button>`);
@@ -595,13 +606,14 @@ async function docModal(kind, row, preset = {}) {
 window.openInvoice = guard(async id => docModal('invoices', await api('GET', 'invoices/' + id)));
 window.newInvoiceFor = guard(async pid => docModal('invoices', null, { project_id: pid }));
 
-async function docPage(kind) {
-  const isQ = kind === 'quotes', rows = await api('GET', kind);
-  main(`<div class="bar"><h1>${isQ ? tr('عروض الأسعار', 'Quotations') : tr('فواتير العملاء', 'Sales invoices')}</h1><span class="sp"></span>${isQ ? '' : xl('invoices')}<button class="btn" id="add">+ ${tr('جديد', 'New')}</button></div>
-  <div class="tw"><table><thead><tr><th>${tr('الرقم', 'No.')}</th><th>${tr('التاريخ', 'Date')}</th><th>${tr('العميل', 'Client')}</th><th>${isQ ? tr('المشروع', 'Project') : tr('المشروع', 'Project')}</th>
+async function docPage(kind, roleFilter = '') {
+  const isQ = kind === 'quotes', all = await api('GET', kind), rows = isQ && roleFilter ? all.filter(r => (r.contract_role || 'main') === roleFilter) : all;
+  main(`<div class="bar"><h1>${isQ ? tr('عروض الأسعار', 'Quotations') : tr('فواتير العملاء', 'Sales invoices')}</h1><span class="sp"></span>${isQ ? `<select id="crole" style="width:auto" aria-label="${tr('دورنا في العقد', 'Contract role')}"><option value="">${tr('كل الأدوار', 'All roles')}</option>${Object.entries(CROLE).map(([k, v]) => `<option value="${k}" ${roleFilter === k ? 'selected' : ''}>${tr(...v)}</option>`).join('')}</select>` : xl('invoices')}<button class="btn" id="add">+ ${tr('جديد', 'New')}</button></div>
+  <div class="tw"><table><thead><tr><th>${tr('الرقم', 'No.')}</th><th>${tr('التاريخ', 'Date')}</th><th>${tr('العميل', 'Client')}</th><th>${isQ ? tr('المشروع', 'Project') : tr('المشروع', 'Project')}</th>${isQ ? `<th>${tr('دورنا', 'Role')}</th>` : ''}
    <th class="n">${tr('الإجمالي', 'Total')}</th>${isQ ? '' : `<th class="n">${tr('الرصيد', 'Balance')}</th>`}<th>${tr('الحالة', 'Status')}</th></tr></thead><tbody>
-   ${rows.map(r => `<tr class="click" data-id="${r.id}"><td>${esc(r.number)}</td><td>${esc(r.date)}</td><td>${esc(r.client_name || '')}</td><td>${esc((isQ ? r.project_name : r.project_name) || '')}</td><td class="n">${money(r.total)}</td>${isQ ? '' : `<td class="n">${money(r.balance + r.retention_open)}</td>`}<td>${tag(r.status)}</td></tr>`).join('') || `<tr><td colspan="7" class="muted">${tr('لا توجد بيانات', 'No records yet')}</td></tr>`}</tbody></table></div>`);
+   ${rows.map(r => `<tr class="click" data-id="${r.id}"><td>${esc(r.number)}</td><td>${esc(r.date)}</td><td>${esc(r.client_name || '')}</td><td>${esc((isQ ? r.project_name : r.project_name) || '')}</td>${isQ ? `<td>${tr(...CROLE[r.contract_role === 'sub' ? 'sub' : 'main'])}</td>` : ''}<td class="n">${money(r.total)}</td>${isQ ? '' : `<td class="n">${money(r.balance + r.retention_open)}</td>`}<td>${tag(r.status)}</td></tr>`).join('') || `<tr><td colspan="7" class="muted">${tr('لا توجد بيانات', 'No records yet')}</td></tr>`}</tbody></table></div>`);
   $('#add').onclick = guard(() => docModal(kind, null));
+  if (isQ) $('#crole').onchange = guard(() => docPage(kind, $('#crole').value));
   document.querySelectorAll('tr.click').forEach(t => t.onclick = guard(() => docModal(kind, rows.find(r => r.id === +t.dataset.id))));
 }
 PAGES.quotes = () => docPage('quotes');

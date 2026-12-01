@@ -429,6 +429,11 @@ Menu: **Quotations**.
 
 **Cover fields (optional):** attention, project location, plot no., NOC reference, scope of work, contract basis. Whatever is left empty is not printed. **Payment terms on the cover**: one stage per line, e.g. `25% - Upon signing of the agreement`, `50% advance payment` or `AED 5,000 on mobilisation`. Every line appears on the cover, in order, with the percentage or amount at its start in larger type. A line that does not start with a figure is shown as text only.
 
+**Contract role (sets the print layout):** a required field on every quotation: **Main Contractor** (default) or **Subcontractor**. A new quotation takes the role of the project with the same name when the project has one. The role shows in the quotation list, which can be filtered by it.
+- **Main Contractor:** printed exactly as before (the usual cover and bill of quantities).
+- **Subcontractor:** the brand template on the Letterhead A background on every page. Page 1 is a cover: reference, "Quotation for …" (from "Cover title", else the scope), a line under it, the summary (Project, Submitted to, Attention, Scope, **Materials**, Contract basis, Date, Validity), the totals box, payment terms, signature and stamp. From page 2 the bill of quantities with "<ref> · Page n", sections, "Rate only" lines (qty 0: shown as "—" and "Rate only", never counted in the total), then "Notes & Exclusions" from the notes and terms: a line like `Basis:` is a heading, every line after it a bullet.
+- Signed by the person who prints it (name, job title and mobile from their profile).
+
 **Bill of quantities:**
 - **Section** — type the section name on each line (e.g. `Phase 1 — Pre-construction`). Lines with the same name are grouped in the print, numbered A1, A2, B1… with a sub-total per section. With no section on any line they print numbered 1, 2, 3 without sections.
 - **Prov.** — tick a line that is payable only if executed. It prints in its own table (P1, P2…) and is **not part of the quotation total**, nor of the contract value when the quotation is converted to a project.
