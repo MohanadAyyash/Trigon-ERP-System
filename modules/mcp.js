@@ -29,7 +29,9 @@ module.exports = ctx => {
     CREATE TABLE IF NOT EXISTS mcp_codes(code_hash TEXT PRIMARY KEY, client_id TEXT NOT NULL, user_id INTEGER NOT NULL, redirect_uri TEXT NOT NULL, challenge TEXT NOT NULL,
       method TEXT, expires INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE IF NOT EXISTS mcp_grants(id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, client_id TEXT NOT NULL, client_name TEXT, method TEXT,
-      access_hash TEXT UNIQUE, access_exp INTEGER, refresh_hash TEXT UNIQUE, refresh_exp INTEGER, created TEXT NOT NULL, last_used TEXT, revoked INTEGER NOT NULL DEFAULT 0);`);
+      access_hash TEXT UNIQUE, access_exp INTEGER, refresh_hash TEXT UNIQUE, refresh_exp INTEGER, created TEXT NOT NULL, last_used TEXT, revoked INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE IF NOT EXISTS mcp_proposals(id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, grant_id INTEGER, summary TEXT NOT NULL, steps TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending', created TEXT NOT NULL, decided_by TEXT, decided_at TEXT, applied_steps INTEGER NOT NULL DEFAULT 0, results TEXT, error TEXT);`);
   const now = () => Date.now(), iso = () => new Date().toISOString();
   const log = (user, action, detail) => db.prepare('INSERT INTO audit_log(ts,user,action,tbl,rec,detail) VALUES(?,?,?,?,?,?)').run(iso(), user || '', action, 'mcp', 0, String(detail || '').slice(0, 500));
 
@@ -88,7 +90,7 @@ module.exports = ctx => {
       const id = rnd(24); pending.set(id, { user_id: user.id, method: s.method, q, at: now() });
       return html(res, 200, `<h1>Connect Claude to Trigon ERP</h1><div class="box"><p><b>${esc(client.name)}</b> asks to work in the ERP as <b>${esc(user.username)}</b> (${esc(user.role)}):</p>
         <ul><li>read everything your account can open (bank and identity numbers hidden)</li><li>create and change: clients &amp; suppliers, projects, quotations, tasks, site reports, variations, BOQ lines, RFQs, draft purchase orders, notes, tenders, stock items</li>
-        <li><b>never</b>: delete, issue tax invoices, record payments or bills, post journals, run payroll, approve, send or void anything</li></ul>
+        <li><b>propose only</b> (nothing runs until you approve it in the ERP, under Claude proposals): money entries, deletions and actions such as approve, send or void</li><li><b>never</b>: users, sign-in, settings, backups or integrations</li></ul>
         <p class="muted">Every change is in the audit log marked “[via Claude]”. You can disconnect at any time from your profile in the ERP.</p>
         <form method="post" action="/oauth/authorize"><input type="hidden" name="request" value="${id}"><button name="decision" value="allow">Allow</button> <button class="sec" name="decision" value="deny">Cancel</button></form></div>`);
     }
@@ -132,8 +134,12 @@ module.exports = ctx => {
     { name: 'erp_whoami', description: 'Who you are working as in Trigon ERP (user, role, project scope), today\'s date, and which areas can be read and written. Call it first.', inputSchema: { type: 'object', properties: {} }, annotations: { readOnlyHint: true } },
     { name: 'erp_read', description: 'Read any ERP page the user can open, as JSON, with the user\'s permissions (GET /api/<path>). Examples: projects, projects/12, invoices, bills, payments, project-summary, financials, ledger, accounts, journal_entries, vat, corporate-tax, aging, cashflow, bank, bank_accounts, cheques, bank_guarantees, employees, payroll, attendance, hr/leave, hr/requests, staff_statements, expense_claims, petty_custody, partners, purchase_orders, rfqs, spend-approvals, approvals, subcontracts, sub_certs, claims, variations, boq_items, site_reports, tasks, schedule, tenders, quotes, stock_items, stock_moves, equipment, hire, fixed_assets, documents, dashboard, compliance, statement, audit. params = the page\'s query parameters (e.g. {"project_id": 12}). Long lists are cut (the total is given). IBAN / Emirates ID / passport / bank numbers are masked.',
       inputSchema: { type: 'object', properties: { path: { type: 'string' }, params: { type: 'object' } }, required: ['path'] }, annotations: { readOnlyHint: true } },
-    { name: 'erp_write', description: 'Create (method POST, path "<area>") or change one record (method PUT, path "<area>/<id>") with the user\'s permissions; the ERP\'s own validation, numbering and audit log apply, and the result or the ERP\'s refusal is returned word for word. Areas: parties (clients / suppliers: type, name, trn, address, email, phone), projects, quotes (client_id, project_name, contract_role main|sub, items [{section, description, unit, qty, rate, vat:"std"}], terms, notes, payment_terms, scope …), tasks, site_reports, variations, boq_items, rfqs, purchase_orders (draft only), notes, tenders, stock_items. Read the record first (erp_read) and send only the fields to change. Not possible here: deleting, tax invoices, payments, bills, journals, payroll, HR, approvals, sending, converting or voiding — tell the user to do those in the ERP.',
+    { name: 'erp_write', description: 'Create (method POST, path "<area>") or change one record (method PUT, path "<area>/<id>") with the user\'s permissions; the ERP\'s own validation, numbering and audit log apply, and the result or the ERP\'s refusal is returned word for word. Areas: parties (clients / suppliers: type, name, trn, address, email, phone), projects, quotes (client_id, project_name, contract_role main|sub, items [{section, description, unit, qty, rate, vat:"std"}], terms, notes, payment_terms, scope …), tasks, site_reports, variations, boq_items, rfqs, purchase_orders (draft only), notes, tenders, stock_items. Read the record first (erp_read) and send only the fields to change. Anything else (money documents, deletions, actions) goes through erp_propose for the user to approve.',
       inputSchema: { type: 'object', properties: { method: { type: 'string', enum: ['POST', 'PUT'] }, path: { type: 'string' }, body: { type: 'object' } }, required: ['method', 'path', 'body'] }, annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false } },
+    { name: 'erp_propose', description: 'Propose any other change for the user to approve in the ERP: money documents (bills / expenses, payments, petty cash hand-overs and returns, expense claims and their approval, partner movements, journal entries, fixed assets, payroll steps, invoices, receipts), deletions (DELETE) and actions (approve, convert, send, award, receive…). Nothing runs now: the proposal appears in the ERP under "Claude proposals" and runs, step by step in order, through the user\'s own sign-in and every ERP check only when the user presses Approve there. Give a clear summary (what, why, amounts, dates) in the user\'s language; then tell the user in the chat what you proposed and that it waits for their approval in the ERP. Steps: method POST / PUT / DELETE, path as the ERP API ("bills", "payments", "petty_custody/handover", "bills/24"…), body. "$1.id" in a later step = the id step 1 created (e.g. a bill, then its payment). Read the screens\' data with erp_read first so field names and ids are right. Up to 100 steps.',
+      inputSchema: { type: 'object', properties: { summary: { type: 'string' }, steps: { type: 'array', minItems: 1, maxItems: 100, items: { type: 'object', properties: { method: { type: 'string', enum: ['POST', 'PUT', 'DELETE'] }, path: { type: 'string' }, body: { type: 'object' }, note: { type: 'string' } }, required: ['method', 'path'] } } }, required: ['summary', 'steps'] },
+      annotations: { readOnlyHint: false, destructiveHint: false } },
+    { name: 'erp_proposals', description: 'Your proposals and what happened to them (pending, applied, failed with the ERP\'s message, rejected), newest first; or one by id.', inputSchema: { type: 'object', properties: { id: { type: 'integer' } } }, annotations: { readOnlyHint: true } },
     { name: 'erp_guide', description: 'Search the Trigon ERP user guide (Arabic and English) for how something is done in the system.', inputSchema: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] }, annotations: { readOnlyHint: true } },
   ];
   const rate = new Map();
@@ -144,6 +150,20 @@ module.exports = ctx => {
       const scope = ctx.siteScope ? ctx.siteScope(user) : null, S = ctx.getSettings();
       return { user: user.username, role: user.role, projects: scope ? `limited to ${scope.projects.size} assigned project(s)` : 'all', today: ctx.today(), company: S.company_name, currency: S.currency || 'AED',
         readable: [...access.READ_AREAS], writable: [...access.WRITE_AREAS], never: 'delete; tax invoices, payments, bills, journals, payroll, HR, users, settings; approve / send / convert / void' };
+    }
+    if (name === 'erp_propose') {
+      const summary = String(args.summary || '').trim().slice(0, 4000), steps = Array.isArray(args.steps) ? args.steps : [];
+      if (!summary) throw access.fail(400, 'A proposal needs a summary the user can read');
+      if (!steps.length || steps.length > 100) throw access.fail(400, 'A proposal has 1–100 steps');
+      const clean = steps.map((st, i) => access.checkStep(st, i + 1));
+      const id = Number(db.prepare('INSERT INTO mcp_proposals(user_id,grant_id,summary,steps,created) VALUES(?,?,?,?,?)').run(user.id, grant.id, summary, JSON.stringify(clean), iso()).lastInsertRowid);
+      log(user.username, 'mcp-propose', `Claude proposal #${id} (${clean.length} step(s)) waiting for approval`);
+      if (ctx.notify) ctx.notify(user.id, { title: `مقترح من Claude #${id} / Claude proposal #${id}`, body: summary.slice(0, 300), url: `#claude/${id}` }).catch(() => {});
+      return { proposal_id: id, status: 'pending', steps: clean.length, approve_at: `${base()}/#claude/${id}`, note: 'Nothing has run. The user approves or rejects it in the ERP (Claude proposals).' };
+    }
+    if (name === 'erp_proposals') {
+      const rows = args.id ? db.prepare('SELECT * FROM mcp_proposals WHERE id=? AND user_id=?').all(+args.id, user.id) : db.prepare('SELECT * FROM mcp_proposals WHERE user_id=? ORDER BY id DESC LIMIT 20').all(user.id);
+      return rows.map(r => ({ id: r.id, status: r.status, summary: r.summary, created: r.created, decided_at: r.decided_at, decided_by: r.decided_by, applied_steps: r.applied_steps, steps: JSON.parse(r.steps).length, error: r.error, results: r.results ? JSON.parse(r.results) : [] }));
     }
     if (name !== 'erp_read' && name !== 'erp_write') throw access.fail(400, 'Unknown tool');
     // a short-lived session of this user (same sign-in method as when the connection was approved), only for this call
@@ -166,7 +186,7 @@ module.exports = ctx => {
       const ok = result => ({ jsonrpc: '2.0', id: r.id, result });
       if (r.method === 'initialize') return ok({ protocolVersion: PROTOCOLS.includes(r.params?.protocolVersion) ? r.params.protocolVersion : PROTOCOLS[0], capabilities: { tools: { listChanged: false } },
         serverInfo: { name: 'trigon-erp', version: '1.0.0' },
-        instructions: 'Trigon ERP (construction company, UAE). You act as the signed-in user with their permissions. Call erp_whoami first. Read with erp_read before writing; write with erp_write (create / change records in the listed areas). Money documents, approvals, payroll and deletions are for the user to do in the ERP. Every change is audited as made via Claude; tell the user what you changed (area and record number) so they can review it.' });
+        instructions: 'Trigon ERP (construction company, UAE). You act as the signed-in user with their permissions. Call erp_whoami first. Read with erp_read before writing. erp_write changes ordinary records at once (clients & suppliers, projects, quotations, tasks…). Every money entry, deletion or action is an erp_propose: it waits for the user to approve it in the ERP, step by step through the user\'s own sign-in and checks; never say it was done before erp_proposals shows it applied. Give the user a short summary of each proposal in the chat. Every change is audited as made via Claude; tell the user what you changed (area and record number) so they can review it.' });
       if (r.method === 'ping') return ok({});
       if (r.method === 'tools/list') return ok({ tools: TOOLS });
       if (r.method === 'tools/call') {
@@ -181,6 +201,49 @@ module.exports = ctx => {
     return json(res, 200, out);
   }
 
+  // ---- proposals in the ERP: the user (or an administrator) sees them and approves or rejects; approving runs the steps in order
+  //      through THIS person's own session (their role, every ERP check), marked in the audit log; it stops at the first refusal
+  const view = r => ({ id: r.id, status: r.status, summary: r.summary, created: r.created, decided_by: r.decided_by, decided_at: r.decided_at,
+    applied_steps: r.applied_steps, error: r.error, steps: JSON.parse(r.steps), results: r.results ? JSON.parse(r.results) : [], user: db.prepare('SELECT username FROM users WHERE id=?').get(r.user_id)?.username });
+  const running = new Set();
+  async function proposalsApi(req, res, url, id, act, me) {
+    const admin = ctx.can(me.role, 'GET', 'audit'), mine = r => r && (admin || r.user_id === me.id);
+    if (req.method === 'GET' && !id) {
+      const st = url.searchParams.get('status');
+      const rows = db.prepare(`SELECT * FROM mcp_proposals ${admin ? 'WHERE 1=1' : 'WHERE user_id=?'} ${st ? 'AND status=?' : ''} ORDER BY id DESC LIMIT 200`).all(...(admin ? [] : [me.id]), ...(st ? [st] : []));
+      return ctx.send(res, 200, rows.map(view)), true;
+    }
+    const r = /^\d+$/.test(id || '') ? db.prepare('SELECT * FROM mcp_proposals WHERE id=?').get(+id) : null;
+    if (!mine(r)) return ctx.send(res, 404, { error: 'not found' }), true;
+    if (req.method === 'GET' && !act) return ctx.send(res, 200, view(r)), true;
+    if (req.method !== 'POST' || !['approve', 'reject'].includes(act)) return false;
+    if (req.headers.authorization) return ctx.send(res, 403, { error: 'A proposal is approved in the ERP, not through the connector' }), true;   // never by a token
+    if (!['pending', 'failed'].includes(r.status) || running.has(r.id)) return ctx.send(res, 409, { error: `This proposal is ${running.has(r.id) ? 'running' : r.status}` }), true;
+    if (act === 'reject') {
+      db.prepare("UPDATE mcp_proposals SET status='rejected',decided_by=?,decided_at=? WHERE id=?").run(me.username, iso(), r.id);
+      ctx.audit(req, 'mcp-reject', 'mcp_proposals', r.id, `Claude proposal #${r.id} rejected`);
+      return ctx.send(res, 200, view(db.prepare('SELECT * FROM mcp_proposals WHERE id=?').get(r.id))), true;
+    }
+    running.add(r.id);
+    const steps = JSON.parse(r.steps), results = r.results ? JSON.parse(r.results) : [];
+    let i = r.applied_steps, error = null;
+    try {
+      ctx.audit(req, 'mcp-approve', 'mcp_proposals', r.id, `Claude proposal #${r.id} approved (steps ${i + 1}–${steps.length})`);
+      const session = { port: req.socket.localPort, cookie: req.headers.cookie, via: ctx.internalSecret, proposal: r.id };
+      for (; i < steps.length; i++) {
+        const st = steps[i];
+        try {
+          const path = st.path.split('/').map(x => String(access.fillIds(x, results))).join('/');
+          const out = await access.call({ ...session, method: st.method, path, body: st.body ? access.fillIds(st.body, results) : undefined });
+          results[i] = { ok: true, id: out && out.id != null ? out.id : null };
+        } catch (e) { error = `Step ${i + 1}: ${e.status ? e.message : 'failed'}`; results[i] = { ok: false, error: e.status ? e.message : 'failed' }; break; }
+      }
+    } finally { running.delete(r.id); }
+    db.prepare('UPDATE mcp_proposals SET status=?,decided_by=?,decided_at=?,applied_steps=?,results=?,error=? WHERE id=?')
+      .run(error ? 'failed' : 'applied', me.username, iso(), i, JSON.stringify(results), error, r.id);
+    return ctx.send(res, 200, view(db.prepare('SELECT * FROM mcp_proposals WHERE id=?').get(r.id))), true;
+  }
+
   ctx.mcpHandler = async (req, res, url) => {
     if (!enabled()) return false;                                                               // off: these addresses do not exist
     if (url.pathname === '/mcp') return mcp(req, res);
@@ -188,7 +251,8 @@ module.exports = ctx => {
   };
   return {
     // the user's own connections (an administrator sees everyone's), and disconnecting one
-    async handle(req, res, url, [a, b, id], me) {
+    async handle(req, res, url, [a, b, id, act], me) {
+      if (a === 'mcp' && b === 'proposals') return proposalsApi(req, res, url, id, act, me);
       if (a !== 'mcp' || b !== 'connections') return false;
       const admin = ctx.can(me.role, 'GET', 'audit');
       if (req.method === 'GET') return ctx.send(res, 200, { enabled: enabled(), allowed: allowed(userRow(me.id)), url: enabled() ? `${base()}/mcp` : null,

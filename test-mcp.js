@@ -85,7 +85,7 @@ server.listen(0, async () => {
     const init = ok(await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } }), 'init');
     assert.equal(init.result.protocolVersion, '2025-06-18'); assert.ok(init.result.capabilities.tools); assert.match(init.result.instructions, /erp_whoami/);
     assert.equal((await req(null, 'POST', '/mcp', { jsonrpc: '2.0', method: 'notifications/initialized' }, { authorization: `Bearer ${token}` })).s, 202, 'notifications get 202');
-    assert.deepEqual(ok(await rpc('tools/list', {}), 'list').result.tools.map(x => x.name), ['erp_whoami', 'erp_read', 'erp_write', 'erp_guide']);
+    assert.deepEqual(ok(await rpc('tools/list', {}), 'list').result.tools.map(x => x.name), ['erp_whoami', 'erp_read', 'erp_write', 'erp_propose', 'erp_proposals', 'erp_guide']);
     const who = await tool('erp_whoami', {}); assert.equal(who.structuredContent.user, 'boss'); assert.ok(who.structuredContent.writable.includes('quotes') && !who.structuredContent.writable.includes('invoices'));
     const sessionsBefore = ctx.db.prepare('SELECT COUNT(*) n FROM sessions').get().n;
     const emp = await tool('erp_read', { path: 'employees' }); const w = JSON.parse(emp.content[0].text).find(e => e.name === 'Fake Worker');
@@ -115,6 +115,46 @@ server.listen(0, async () => {
     ok(await req('boss', 'POST', '/api/parties', { type: 'client', name: 'Typed by hand' }, { 'x-trigon-via': 'anything' }), 'manual');
     assert.ok(!/via Claude/.test(ctx.db.prepare("SELECT detail FROM audit_log WHERE detail LIKE 'Typed by hand%'").get().detail));
     console.log('✔ tools: whoami, read (identifiers masked; settings / users / backups / PDFs refused), the user guide; writes create and change records through the ERP\'s own rules, audited under the user "[via Claude]"; invoices, payments, journals, HR, actions, deletions, sent POs, settings refused; no session left behind');
+
+    // ---- proposals: money entries / deletions / actions wait for the user's approval in the ERP ----
+    assert.deepEqual(ok(await rpc('tools/list', {}), 'list2').result.tools.map(x => x.name).filter(n => n.startsWith('erp_prop')), ['erp_propose', 'erp_proposals']);
+    for (const [args, why] of [[{ summary: 'x', steps: [{ method: 'POST', path: 'users', body: { username: 'evil' } }] }, 'users'], [{ summary: 'x', steps: [{ method: 'PUT', path: 'settings', body: { trn: '1' } }] }, 'settings'],
+      [{ summary: 'x', steps: [{ method: 'POST', path: 'mcp/proposals/1/approve', body: { a: 1 } }] }, 'approving itself'], [{ summary: '', steps: [{ method: 'DELETE', path: 'parties/1' }] }, 'no summary'],
+      [{ summary: 'x', steps: [] }, 'no steps'], [{ summary: 'x', steps: [{ method: 'GET', path: 'bills' }] }, 'GET'], [{ summary: 'x', steps: [{ method: 'POST', path: 'backup/now', body: { a: 1 } }] }, 'backups'],
+      [{ summary: 'x', steps: [{ method: 'POST', path: 'zoho-sync/run', body: { a: 1 } }] }, 'Zoho'], [{ summary: 'x', steps: [{ method: 'DELETE', path: 'audit/1' }] }, 'the audit log'], [{ summary: 'x', steps: [{ method: 'POST', path: 'brand/stamp', body: { a: 1 } }] }, 'the company stamp']])
+      assert.equal((await tool('erp_propose', args)).isError, true, 'proposal refused: ' + why);
+    const billsBefore = ctx.db.prepare('SELECT COUNT(*) n FROM bills').get().n;
+    const prop1 = await tool('erp_propose', { summary: 'مصروف رسوم بنك 100 ودفعه من البنك', steps: [
+      { method: 'POST', path: 'bills', body: { date: '2026-11-05', party_id: pid, category: 'overhead', description: 'Bank fee (fake)', amount: 100, vat_amount: 5 } },
+      { method: 'POST', path: 'payments', body: { kind: 'out', bill_id: '$1.id', date: '2026-11-05', amount: 105, method: 'bank' } }] });
+    assert.ok(!prop1.isError, prop1.content[0].text); const propId = prop1.structuredContent.proposal_id;
+    assert.equal(prop1.structuredContent.status, 'pending'); assert.match(prop1.structuredContent.approve_at, /#claude\/\d+$/);
+    assert.equal(ctx.db.prepare('SELECT COUNT(*) n FROM bills').get().n, billsBefore, 'nothing runs before approval');
+    assert.ok(ctx.db.prepare("SELECT 1 FROM notifications WHERE user_id=? AND url=?").get(uid('boss'), `#claude/${propId}`), 'the user is notified');
+    const listed = JSON.parse((await tool('erp_proposals', {})).content[0].text); assert.equal(listed[0].id, propId); assert.equal(listed[0].status, 'pending');
+    // only in the ERP, by the owner (or an administrator); never with a token
+    assert.equal((await req(null, 'POST', `/api/mcp/proposals/${propId}/approve`, {}, { authorization: `Bearer ${token}` })).s, 401, 'a connector token cannot approve');
+    assert.equal((await req('site1', 'POST', `/api/mcp/proposals/${propId}/approve`, {})).s, 404, 'another user cannot approve (or see) it');
+    const ap = ok(await req('boss', 'POST', `/api/mcp/proposals/${propId}/approve`, {}), 'approve');
+    assert.equal(ap.status, 'applied'); assert.equal(ap.applied_steps, 2); assert.ok(ap.results[0].id && ap.results[1].id);
+    const bill = ctx.db.prepare('SELECT * FROM bills WHERE id=?').get(ap.results[0].id); assert.equal(bill.amount, 100);
+    assert.equal(ctx.db.prepare('SELECT bill_id FROM payments WHERE id=?').get(ap.results[1].id).bill_id, bill.id, '"$1.id" became the new bill\'s id');
+    assert.match(ctx.db.prepare("SELECT detail FROM audit_log WHERE tbl='bills' AND rec=?").get(bill.id).detail, new RegExp(`\\[Claude proposal #${propId}, approved\\]$`), 'audited as an approved Claude proposal');
+    assert.equal(ctx.db.prepare("SELECT user FROM audit_log WHERE tbl='bills' AND rec=?").get(bill.id).user, 'boss', 'under the approver');
+    assert.equal((await req('boss', 'POST', `/api/mcp/proposals/${propId}/approve`, {})).s, 409, 'cannot run twice');
+    // the ERP's own refusal stops it at that step; the rest waits; retry continues from there
+    const pf = await tool('erp_propose', { summary: 'two steps, the second over the balance', steps: [
+      { method: 'POST', path: 'bills', body: { date: '2026-11-06', party_id: pid, category: 'overhead', description: 'Second fee (fake)', amount: 10, vat_amount: 0 } },
+      { method: 'POST', path: 'payments', body: { kind: 'out', bill_id: '$1.id', date: '2026-11-06', amount: 999, method: 'bank' } }] });
+    const fa = ok(await req('boss', 'POST', `/api/mcp/proposals/${pf.structuredContent.proposal_id}/approve`, {}), 'approve failing');
+    assert.equal(fa.status, 'failed'); assert.equal(fa.applied_steps, 1); assert.match(fa.error, /^Step 2: /); assert.equal(fa.results[1].ok, false);
+    assert.equal(ctx.db.prepare('SELECT COUNT(*) n FROM payments WHERE bill_id=?').get(fa.results[0].id).n, 0, 'the refused step wrote nothing');
+    // reject
+    const pj = await tool('erp_propose', { summary: 'delete a supplier', steps: [{ method: 'DELETE', path: `parties/${pid}` }] });
+    const rj = ok(await req('boss', 'POST', `/api/mcp/proposals/${pj.structuredContent.proposal_id}/reject`, {}), 'reject'); assert.equal(rj.status, 'rejected');
+    assert.ok(ctx.db.prepare('SELECT 1 FROM parties WHERE id=?').get(pid), 'a rejected proposal changes nothing');
+    assert.equal((await req('boss', 'POST', `/api/mcp/proposals/${pj.structuredContent.proposal_id}/approve`, {})).s, 409, 'a rejected proposal cannot be approved later');
+    console.log('✔ proposals: money entries, deletions and actions are stored, not run; the user is notified; only the owner (or an administrator) approves, in the ERP, never with a connector token; steps run in order as the approver ("$1.id" links them), audited "[Claude proposal #n, approved]"; the ERP\'s refusal stops it (retry continues); reject changes nothing; sign-in, users, settings, backups and approvals of proposals are never proposable');
 
     // ---- permissions are the user's: a site engineer ----
     const cs = await connect('site1'); const ts = ok(await tok({ grant_type: 'authorization_code', code: cs.code, code_verifier: cs.verifier, client_id: client.client_id, redirect_uri: CB }), 'site token');

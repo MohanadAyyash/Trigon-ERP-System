@@ -2202,7 +2202,8 @@ In **My memory**, you can say “remember that …” or “تذكّر أن …�
 1. In Claude: **Settings → Connectors → Add custom connector**, paste the address.
 2. The ERP's approval page opens: be signed in to the ERP in the same browser, then press **Allow**.
 3. Start a new chat in Claude. Claude works with your own permissions: it reads everything your account can open (IBAN, Emirates ID and passport numbers hidden), and creates and changes directly: clients & suppliers, projects, quotations, tasks, site reports, variations, BOQ lines, RFQs, purchase orders as drafts, notes, tenders, stock items.
-- It cannot: delete, issue tax invoices, record payments or supplier bills, post journals, run payroll or HR, approve, send, convert or void. Those stay with you in the ERP.
+- **Money entries, deletions and actions** (expenses, payments, petty cash, expense claims, partner movements, journals, assets, payroll, invoices, approve / send / void): Claude does not run them. It prepares a **proposal** with a summary and sends you a notification. Open **Claude proposals** in the menu, check every step, then **Approve and run** or **Reject**. On approval the steps run in order **with your own permissions and every check of the system**. If the system refuses a step, it stops there and shows the message; fix the cause and press **Retry from the failed step**. In the audit log they show as "[Claude proposal #n, approved]".
+- Never, not even as a proposal: users, sign-in, settings, backups and integrations. A proposal is approved only in the system, never from the chat.
 - Every change is in the **audit log** under your name, marked "[via Claude]": review it there.
 - **Disconnect** from the Claude connector card in Settings (an administrator sees every connection). Disabling a user or removing them from the list stops it at once.
 

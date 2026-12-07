@@ -110,7 +110,7 @@ const FINR = ['admin', 'accountant'], READR = ['admin', 'accountant', 'manager',
 const MONEYR = [...READR, 'qs'], SITER = ['site_engineer', 'foreman'], STAFFR = Object.keys(ROLE).filter(r => r !== 'employee'), ALLROLES = Object.keys(ROLE);
 const seesMoney = () => MONEYR.includes(ME.role);                       // contract values, costs, margins (site roles never)
 const NAV = [   // [route, ar, en, roles]; '#' rows are group headings
-  ['dashboard', 'لوحة التحكم', 'Dashboard', READR], ['portal', 'بوابتي', 'My portal', ['employee']], ['myaccount', 'حسابي ومطالباتي', 'My account & claims', ALLROLES], ['tasks', 'المهام', 'Tasks', STAFFR],
+  ['dashboard', 'لوحة التحكم', 'Dashboard', READR], ['portal', 'بوابتي', 'My portal', ['employee']], ['myaccount', 'حسابي ومطالباتي', 'My account & claims', ALLROLES], ['claude', 'مقترحات Claude', 'Claude proposals', STAFFR], ['tasks', 'المهام', 'Tasks', STAFFR],
   ['#', 'المشاريع والمبيعات', 'Projects & sales'], ['tenders', 'المناقصات والفرص', 'Tenders & opportunities', MONEYR], ['projects', 'المشاريع', 'Projects', [...MONEYR, 'site_engineer']], ['quotes', 'عروض الأسعار', 'Quotations', MONEYR], ['invoices', 'فواتير العملاء', 'Sales invoices', MONEYR], ['aging', 'أعمار الديون وكشوف الحساب', 'Ageing & statements', READR], ['sitediary', 'يومية الموقع', 'Site diary', [...READR, 'qs', ...SITER]], ['schedule', 'الجدول الزمني', 'Programme (Gantt)', [...READR, 'qs', 'site_engineer', 'foreman']],
   ['#', 'المشتريات والمخزون', 'Procurement & stock'], ['rfq', 'طلبات الأسعار (RFQ)', 'RFQs', [...READR, 'procurement', 'site_engineer']], ['po', 'أوامر الشراء', 'Purchase orders', [...READR, 'procurement', 'storekeeper']], ['subcontracts', 'مقاولو الباطن وشهادات الدفع', 'Subcontracts & certificates', [...MONEYR, 'procurement']],
   ['bills', 'المصروفات والمشتريات', 'Expenses & purchases', [...READR, 'procurement']], ['payments', 'المدفوعات والمقبوضات', 'Payments', READR], ['cheques', 'الشيكات المؤجلة', 'Post-dated cheques', READR], ['spend', 'اعتماد المشتريات والمدفوعات', 'Spend approvals', ['admin', 'accountant', 'manager', 'procurement', 'qs']], ['cashflow', 'توقع التدفق النقدي', 'Cash-flow forecast', READR], ['guarantees', 'الضمانات البنكية', 'Bank guarantees', [...READR, 'qs']], ['parties', 'العملاء والموردون', 'Clients & suppliers', [...READR, 'qs', 'procurement']],
@@ -629,6 +629,37 @@ async function docPage(kind, roleFilter = '') {
   document.querySelectorAll('tr.click').forEach(t => t.onclick = guard(() => docModal(kind, rows.find(r => r.id === +t.dataset.id))));
 }
 PAGES.quotes = () => docPage('quotes');
+
+// ---- Claude proposals: money entries, deletions and actions Claude prepared through the connector. Nothing has run until the user
+// approves here; then every step runs in order through the user's own sign-in and the ERP's checks (it stops at the first refusal).
+const PROP_ST = { pending: ['بانتظار موافقتك', 'Waiting for your approval'], applied: ['نُفّذ', 'Applied'], failed: ['توقف عند خطأ', 'Stopped at an error'], rejected: ['مرفوض', 'Rejected'] };
+const PROP_M = { POST: ['إضافة', 'Create'], PUT: ['تعديل', 'Change'], DELETE: ['حذف', 'Delete'] };
+PAGES.claude = async (id) => {
+  const rows = await api('GET', 'mcp/proposals');
+  main(`<div class="bar"><h1>${tr('مقترحات Claude', 'Claude proposals')}</h1></div>
+    <p class="muted">${tr('ما يجهزه Claude من قيود مالية أو حذف أو إجراءات لا يُنفّذ إلا بعد موافقتك هنا، ويُنفّذ بصلاحياتك وبكل تحققات النظام، ويُسجّل في سجل التدقيق.', 'Money entries, deletions and actions Claude prepares run only after you approve them here, with your permissions and every check of the system, and are kept in the audit log.')}</p>
+    <div class="tw"><table><thead><tr><th>#</th><th>${tr('التاريخ', 'Date')}</th><th>${tr('الملخص', 'Summary')}</th><th>${tr('الخطوات', 'Steps')}</th><th>${tr('الحالة', 'Status')}</th></tr></thead><tbody>
+    ${rows.map(r => `<tr class="click" data-id="${r.id}"><td>${r.id}</td><td>${esc(String(r.created).slice(0, 16).replace('T', ' '))}</td><td>${esc(r.summary.split('\n')[0].slice(0, 140))}</td><td>${r.steps.length}</td><td>${tr(...(PROP_ST[r.status] || [r.status, r.status]))}</td></tr>`).join('') || `<tr><td colspan="5" class="muted">${tr('لا توجد مقترحات', 'No proposals yet')}</td></tr>`}</tbody></table></div>`);
+  document.querySelectorAll('tr.click').forEach(t => t.onclick = guard(() => propModal(rows.find(r => r.id === +t.dataset.id))));
+  const want = +String(location.hash).split('/')[1]; if (want) { const r = rows.find(x => x.id === want); if (r) propModal(r); }
+};
+function propModal(r) {
+  const open = ['pending', 'failed'].includes(r.status);
+  const m = modal(`<h2>${tr('مقترح Claude', 'Claude proposal')} #${r.id} — ${tr(...(PROP_ST[r.status] || [r.status, r.status]))}</h2>
+    <div class="card" style="white-space:pre-wrap">${esc(r.summary)}</div>
+    ${r.error ? `<p class="err">${esc(r.error)}</p>` : ''}
+    <div class="tw"><table><thead><tr><th>#</th><th>${tr('العملية', 'Action')}</th><th>${tr('العنوان', 'Address')}</th><th>${tr('البيانات', 'Data')}</th><th>${tr('النتيجة', 'Result')}</th></tr></thead><tbody>
+    ${r.steps.map((st, i) => { const res = r.results[i]; return `<tr><td>${i + 1}</td><td>${tr(...(PROP_M[st.method] || [st.method, st.method]))}</td><td dir="ltr">${esc(st.path)}${st.note ? `<div class="muted">${esc(st.note)}</div>` : ''}</td>
+      <td dir="ltr" style="max-width:360px"><pre style="white-space:pre-wrap;margin:0;font-size:11px">${esc(st.body ? JSON.stringify(st.body, null, 1) : '—')}</pre></td>
+      <td>${res ? (res.ok ? `<span class="pos">${MK.ok}${res.id != null ? ' #' + esc(res.id) : ''}</span>` : `<span class="neg">${esc(res.error)}</span>`) : i < r.applied_steps ? MK.ok : '—'}</td></tr>`; }).join('')}</tbody></table></div>
+    <p class="muted">${tr('أنشأه', 'Created by')} ${esc(r.user || '')} · ${esc(String(r.created).slice(0, 16).replace('T', ' '))}${r.decided_by ? ` · ${tr('قرار', 'Decided by')} ${esc(r.decided_by)} ${esc(String(r.decided_at).slice(0, 16).replace('T', ' '))}` : ''}</p>
+    <div class="acts">${open ? `<button class="btn" id="pa">${r.status === 'failed' ? tr('إعادة المحاولة من الخطوة المتوقفة', 'Retry from the failed step') : tr('موافقة وتنفيذ', 'Approve and run')}</button><button class="btn bad" id="pr">${tr('رفض', 'Reject')}</button>` : ''}<button class="btn sec" id="pc">${tr('إغلاق', 'Close')}</button></div>`, true);
+  $('#pc', m).onclick = closeModal;
+  if (open) {
+    $('#pa', m).onclick = guard(async () => { if (!confirm(tr(`تنفيذ ${r.steps.length - r.applied_steps} خطوة بصلاحياتك؟`, `Run ${r.steps.length - r.applied_steps} step(s) with your permissions?`))) return; $('#pa', m).disabled = true; const x = await api('POST', `mcp/proposals/${r.id}/approve`, {}); closeModal(); toast(x.status === 'applied' ? tr('تم التنفيذ', 'Applied') : tr('توقف: ', 'Stopped: ') + (x.error || '')); await PAGES.claude(); propModal(x); });
+    $('#pr', m).onclick = guard(async () => { if (!confirm(tr('رفض هذا المقترح؟', 'Reject this proposal?'))) return; await api('POST', `mcp/proposals/${r.id}/reject`, {}); closeModal(); PAGES.claude(); });
+  }
+}
 PAGES.invoices = () => docPage('invoices');
 
 const printDoc = (kind, r) => window.open(`/api/doc/${kind}/${r.id}?print=1`, '_blank');
