@@ -410,7 +410,8 @@ const { money } = require('./lib/render');
 const SETTING_KEYS = ['print_arabic','staff_approval_accountant_limit','sc_template','sc_signatory','legal_name','sub_cert_signatories','po_notes','po_conditions','mail_method','graph_tenant','graph_client','address_ar','license_authority','doc_prefix','company_name_ar','website','po_box','footer_text','legal_form','smtp_host','smtp_port','smtp_user','smtp_from','smtp_secure','company_name','trn','address','phone','email','vat_pct','terms','bank_details','currency','vat_registered','ct_trn','license_no','license_expiry','mohre_id','employer_routing','employer_bank','employer_iban','hr_work_hours','hr_break_min','hr_rest_day','hr_geofence','hr_ramadan_from','hr_ramadan_to','hr_midday_from','hr_midday_to','hr_midday_start','hr_midday_end','hr_sif_days','kpi_manday_target','backup_copy_dir','ap_terms_days','po_approval_limit','pay_approval_limit','vat_quarter_start'];
 function audit(req, action, tbl, rec, detail = '') {
   // a change made through the Claude connector (MCP) is marked in its detail: the request carries this process's own secret
-  const via = req && req.headers && ctx.internalSecret && req.headers['x-trigon-via'] === ctx.internalSecret ? ' [via Claude]' : '';
+  const viaClaude = req && req.headers && ctx.internalSecret && req.headers['x-trigon-via'] === ctx.internalSecret;
+  const via = viaClaude ? (/^\d+$/.test(req.headers['x-trigon-proposal'] || '') ? ` [Claude proposal #${req.headers['x-trigon-proposal']}, approved]` : ' [via Claude]') : '';
   db.prepare('INSERT INTO audit_log(ts,user,action,tbl,rec,detail) VALUES(?,?,?,?,?,?)').run(new Date().toISOString(), sessionUser(req)?.username || '', action, tbl, rec, (String(detail).slice(0, 480) + via));
   if (ctx.hooks.afterWrite) try { ctx.hooks.afterWrite(); } catch { /* a listener never breaks the action */ }   // e.g. SharePoint sync looks again
 }
