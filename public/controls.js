@@ -99,8 +99,37 @@ window.m365Card = async el => {
       <p class="muted" style="margin-top:8px">${tr('فصل الربط يحذفه مع رموز الدخول من نظام تريجون فوراً (لن يعمل الدخول باستخدام Microsoft لحسابك بعده). موافقتك على التطبيق تبقى في Microsoft حتى تزيلها من حساب Microsoft (My Apps) أو يزيلها مسؤول Entra.', 'Disconnecting removes the link and its tokens from Trigon ERP at once ("Sign in with Microsoft" stops working for your account). Your consent to the app stays in Microsoft until you remove it in your Microsoft account (My Apps) or an Entra administrator does.')}</p>`
       : `<p>${tr('غير مرتبط', 'Not connected')}</p><a class="btn" href="/auth/microsoft" style="text-decoration:none;display:inline-block">${tr('ربط حساب Microsoft', 'Connect Microsoft account')}</a>`}</div>`;
   { const ib = document.createElement('div'); el.appendChild(ib); if (window.m365IntegrationsCard) m365IntegrationsCard(ib).catch(() => {}); }   // SharePoint / Outlook / Teams
+  { const tb = document.createElement('div'); el.appendChild(tb); if (window.m365TodoCard) m365TodoCard(tb).catch(() => {}); }               // Microsoft To Do sync (own tasks)
   if ($('#m365chk', el)) $('#m365chk', el).onclick = guard(async () => { const r = await api('POST', 'm365/check', {}); toast(`${r.email || r.display_name || 'OK'}`); });
   if ($('#m365off', el)) $('#m365off', el).onclick = guard(async () => { if (!confirm(tr('فصل حساب Microsoft عن حسابك في نظام تريجون؟ (الموافقة في Microsoft لا تُلغى من هنا)', 'Disconnect the Microsoft account from your Trigon ERP account? (Consent in Microsoft is not revoked from here)'))) return; await api('POST', 'm365/disconnect', {}); toast(tr('تم فصل الربط', 'Disconnected')); m365Card(el); });
+};
+
+// Settings → Microsoft To Do: two-way sync of the user's own tasks with one list of their own To Do (shown only when the server has it on)
+window.m365TodoCard = async el => {
+  const s = await api('GET', 'm365/todo').catch(() => null); if (!s || !s.ready) { el.innerHTML = ''; return; }
+  const when = t => t ? esc(String(t).slice(0, 16).replace('T', ' ')) + ' UTC' : '—';
+  const intro = `<p class="muted">${tr('مهامك في النظام (المسندة إليك أو التي أنشأتها بدون مسؤول) تظهر في قائمة من Microsoft To Do، وما تضيفه في تلك القائمة ينزل للنظام كمهمة لك. العنوان والملاحظات وتاريخ الاستحقاق والحالة تتزامن بالاتجاهين كل دقيقتين تقريباً. اكتب #رمز_المشروع في عنوان المهمة لربطها بالمشروع. الحذف من To Do لا يحذف شيئاً من النظام.', 'Your tasks in the system (assigned to you, or created by you with nobody assigned) appear in one Microsoft To Do list, and what you add to that list comes into the system as a task of yours. Title, notes, due date and status sync both ways about every two minutes. Write #project-code in a task title to link the project. Deleting in To Do never deletes anything in the system.')}</p>`;
+  let body;
+  if (!s.microsoft_linked) body = `<p class="muted">${tr('اربط حساب Microsoft أولاً (أعلاه).', 'Connect your Microsoft account first (above).')}</p>`;
+  else if (!s.granted) body = `<p class="neg">${MK.bad}${tr('ربط Microsoft الحالي لا يشمل To Do: افصل حساب Microsoft ثم اربطه من جديد للسماح بالمهام.', 'Your Microsoft link does not include To Do yet: Disconnect and Connect your Microsoft account again to allow tasks.')}</p>`;
+  else if (!s.link) body = `<div class="row" style="gap:8px;flex-wrap:wrap;align-items:end">
+      <label>${tr('القائمة', 'List')}<select id="todolist"><option value="">${tr('قائمة جديدة', 'New list')}</option></select></label>
+      <label id="todonewl">${tr('اسم القائمة الجديدة', 'New list name')}<input id="todonew" value="Trigon ERP" maxlength="100"></label>
+      <button class="btn" id="todogo">${tr('بدء المزامنة', 'Start syncing')}</button></div>`;
+  else body = `<p class="${s.link.last_error ? 'neg' : 'ok'}">${s.link.last_error ? MK.bad : MK.ok}${tr('القائمة', 'List')}: <b>${esc(s.link.list_name || '')}</b> · ${tr('مهام مرتبطة', 'linked tasks')}: ${s.link.tasks} · ${tr('آخر مزامنة', 'last sync')}: ${when(s.link.last_ok_at)}</p>
+      ${s.link.last_error ? `<p class="neg">${esc(s.link.last_error)}</p>` : ''}
+      ${s.can_import ? '' : `<p class="muted">${tr('المهام الجديدة في To Do لا تُنشأ في النظام لحسابك؛ تتزامن حالة مهامك فقط.', 'New To Do tasks do not create tasks in the system for your account; only the status of your tasks syncs.')}</p>`}
+      <button class="btn sec" id="todosync">${tr('مزامنة الآن', 'Sync now')}</button> <button class="btn bad" id="todooff">${tr('إيقاف المزامنة', 'Stop syncing')}</button>`;
+  el.innerHTML = `<div class="card"><h2>Microsoft To Do</h2>${intro}${body}</div>`;
+  const done = r => { toast(r && r.error ? r.error : tr('تمت المزامنة', 'Synced')); m365TodoCard(el); };
+  if ($('#todolist', el)) {
+    const sel = $('#todolist', el), lists = await api('GET', 'm365/todo/lists').catch(() => []);
+    for (const l of lists) { const o = document.createElement('option'); o.value = l.id; o.textContent = l.name; sel.appendChild(o); }
+    sel.onchange = () => { $('#todonewl', el).style.display = sel.value ? 'none' : ''; };
+    $('#todogo', el).onclick = guard(async () => done(await api('POST', 'm365/todo/connect', sel.value ? { list_id: sel.value } : { new_list: $('#todonew', el).value })));
+  }
+  if ($('#todosync', el)) $('#todosync', el).onclick = guard(async () => done(await api('POST', 'm365/todo/sync', {})));
+  if ($('#todooff', el)) $('#todooff', el).onclick = guard(async () => { if (!confirm(tr('إيقاف مزامنة To Do؟ المهام تبقى في النظام وفي To Do كما هي.', 'Stop the To Do sync? Tasks stay as they are in the system and in To Do.'))) return; await api('POST', 'm365/todo/disconnect', {}); toast(tr('أُوقفت المزامنة', 'Sync stopped')); m365TodoCard(el); });
 };
 
 // ---- Microsoft 365 business integration (SharePoint copy / Outlook) inside a record, and the integrations in Settings ----

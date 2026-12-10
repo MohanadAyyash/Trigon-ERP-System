@@ -2077,6 +2077,12 @@ These appear only when the administrator has switched them on. Trigon ERP stays 
 - The first time: Settings → **Microsoft 365 account** → Disconnect, then Connect again, to allow sending.
 - Enter one or more addresses (comma-separated) and an optional message. Sending the same record to the same people again asks you to confirm.
 
+**Microsoft To Do.** Your tasks and your To Do list stay in step by themselves (when the administrator has switched it on).
+- The first time: Settings → **Microsoft 365 account** → Disconnect, then Connect again to allow tasks. In the **Microsoft To Do** card choose a list (or create *Trigon ERP*) and press **Start syncing**.
+- Your tasks in the ERP (assigned to you, or created by you with nobody assigned) appear in that list. A task you add there (on your phone, in Outlook or Teams) comes into the ERP as your task within about two minutes. Write `#` and the project code in the title (for example `Pour slab #P-101`) to link the project.
+- Title, notes, due date and done / not done sync both ways. If the same thing was changed on both sides, the later change wins. If you may only change the status of a task, only the status comes from To Do.
+- Deleting a task in To Do never deletes it from the ERP. A task deleted, cancelled or given to someone else in the ERP disappears from your To Do. **Sync now** and **Stop syncing** are in the same card.
+
 **Teams.** The administrator can connect one Teams channel. It receives a card when a purchase order needs approval, when it is approved, and for overdue deliveries, with **Open in Trigon ERP**. Approvals are still made in the ERP.
 
 **Administrator:** Settings → **Microsoft 365 integration** shows SharePoint (with the automatic saving queue: waiting, retrying, stopped, saved, the latest errors, **Run now** and **Retry all failed**; documents that failed three times also appear as a dashboard alert), Outlook and Teams, with **Test connection**, **Send a test notification**, **Send overdue purchase orders** and the **attachment migration plan** (a dry run that uploads nothing).
