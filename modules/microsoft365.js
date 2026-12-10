@@ -14,8 +14,10 @@
 const crypto = require('node:crypto');
 
 const SCOPES = 'openid profile email offline_access User.Read';
-// the link asks Mail.Send too when Outlook sending is switched on (incremental consent: users reconnect once to grant it)
-const linkScopes = () => SCOPES + ((typeof process !== 'undefined' && process.env && process.env.M365_OUTLOOK_ENABLED === '1') ? ' Mail.Send' : '');
+// the link asks Mail.Send too when Outlook sending is switched on, and Tasks.ReadWrite when the Microsoft To Do sync is
+// (modules/m365todo.js); incremental consent: users reconnect once to grant it
+const envOn = k => typeof process !== 'undefined' && process.env && process.env[k] === '1';
+const linkScopes = () => SCOPES + (envOn('M365_OUTLOOK_ENABLED') ? ' Mail.Send' : '') + (envOn('M365_TODO_ENABLED') ? ' Tasks.ReadWrite' : '');
 // "https://graph.microsoft.com/Mail.Send" / "Mail.Send" → "Mail.Send"; only permission names, nothing else
 const normScopes = s => [...new Set(String(s || '').split(/\s+/).map(x => x.replace(/^https:\/\/graph\.microsoft\.com\//i, '')).filter(x => /^[A-Za-z._]{2,60}$/.test(x)))];
 const LOGIN_SCOPES = 'openid profile email User.Read';                       // sign-in: no refresh token is asked for, nothing is stored

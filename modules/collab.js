@@ -17,6 +17,9 @@ module.exports = ctx => {
   CREATE INDEX IF NOT EXISTS tasks_project ON tasks(project_id);
   CREATE TABLE IF NOT EXISTS notes(id INTEGER PRIMARY KEY, entity TEXT, entity_id INTEGER, user_id INTEGER, username TEXT, body TEXT, created TEXT);
   CREATE INDEX IF NOT EXISTS notes_entity ON notes(entity, entity_id);`);
+  // when a task last changed (UTC ISO): the Microsoft To Do sync (modules/m365todo.js) uses it for "the last change wins" — additive
+  if (!db.prepare('PRAGMA table_info(tasks)').all().some(x => x.name === 'updated_at')) db.exec('ALTER TABLE tasks ADD COLUMN updated_at TEXT');
+  const todoNudge = () => { if (ctx.m365TodoNudge) ctx.m365TodoNudge(); };
   // shared expenses: bills.allocation = [{ project_id, pct }] totalling 100 %
   if (!db.prepare('PRAGMA table_info(bills)').all().some(x => x.name === 'allocation')) db.exec('ALTER TABLE bills ADD COLUMN allocation TEXT');
   const BT = ctx.TABLES.bills; BT.cols.push('allocation'); BT.json = [...(BT.json || []), 'allocation'];
@@ -141,10 +144,10 @@ module.exports = ctx => {
           const x = await readBody(req); checkTask(x);
           if (x.parent_id && !db.prepare('SELECT 1 FROM tasks WHERE id=?').get(+x.parent_id)) bad('Parent task not found');
           const parent = x.parent_id ? db.prepare('SELECT * FROM tasks WHERE id=?').get(+x.parent_id) : null;
-          const r = db.prepare('INSERT INTO tasks(project_id,entity,entity_id,parent_id,title,description,assignee_user_id,due_date,status,tag,created_by,created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)')
-            .run(+x.project_id || (parent && parent.project_id) || null, x.entity || null, +x.entity_id || null, +x.parent_id || null, String(x.title).trim(), x.description || '', +x.assignee_user_id || null, x.due_date || null, x.status || 'todo', x.tag || null, me.id, now());
+          const r = db.prepare('INSERT INTO tasks(project_id,entity,entity_id,parent_id,title,description,assignee_user_id,due_date,status,tag,created_by,created,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)')
+            .run(+x.project_id || (parent && parent.project_id) || null, x.entity || null, +x.entity_id || null, +x.parent_id || null, String(x.title).trim(), x.description || '', +x.assignee_user_id || null, x.due_date || null, x.status || 'todo', x.tag || null, me.id, now(), new Date().toISOString());
           const t = db.prepare('SELECT * FROM tasks WHERE id=?').get(Number(r.lastInsertRowid)); pingAssignee(t, me);
-          audit(req, 'create', 'tasks', t.id, t.title);
+          audit(req, 'create', 'tasks', t.id, t.title); todoNudge();
           return send(res, 200, taskRow(t)), true;
         }
         if (m === 'PUT' && b) {
@@ -155,17 +158,18 @@ module.exports = ctx => {
           checkTask(upd, true);
           for (const k of ['assignee_user_id', 'project_id']) if (k in upd) upd[k] = +upd[k] || null;
           if (upd.status) upd.done_at = upd.status === 'done' ? now() : null;
+          upd.updated_at = new Date().toISOString();
           db.prepare(`UPDATE tasks SET ${Object.keys(upd).map(k => k + '=?').join(',')} WHERE id=?`).run(...Object.values(upd), t.id);
           const n = db.prepare('SELECT * FROM tasks WHERE id=?').get(t.id);
           if (upd.assignee_user_id && upd.assignee_user_id !== t.assignee_user_id) pingAssignee(n, me);
           if (upd.status === 'done' && t.status !== 'done' && t.created_by && t.created_by !== me.id) notify([t.created_by], { title: 'أُنجزت مهمة / Task done', body: `${t.title} — ${me.username}`, url: `#tasks/${t.id}` });
-          return send(res, 200, taskRow(n)), true;
+          todoNudge(); return send(res, 200, taskRow(n)), true;
         }
         if (m === 'DELETE' && b) {
           const t = db.prepare('SELECT * FROM tasks WHERE id=?').get(+b); if (!t) return send(res, 404, { error: 'not found' }), true;
           if (!(manager(me) || t.created_by === me.id)) return send(res, 403, { error: 'forbidden' }), true;
           db.prepare('DELETE FROM tasks WHERE id=? OR parent_id=?').run(t.id, t.id); db.prepare("DELETE FROM notes WHERE entity='task' AND entity_id=?").run(t.id);
-          audit(req, 'delete', 'tasks', t.id, t.title); return send(res, 200, { ok: 1 }), true;
+          audit(req, 'delete', 'tasks', t.id, t.title); todoNudge(); return send(res, 200, { ok: 1 }), true;
         }
       }
       // ----- notes -----
