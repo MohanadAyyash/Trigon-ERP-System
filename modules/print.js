@@ -25,13 +25,13 @@ module.exports = ctx => {
     const accepted = isQ && doc.accepted_at ? `<div style="margin-top:6mm;padding:3mm;border:.5pt solid #2e7d4f;font-size:9pt"><b>${bi(S, 'Accepted online by the client', 'قبول العميل إلكترونياً')}:</b> ${esc(doc.accepted_by)} — ${esc(doc.accepted_at)}${/^data:image\/png;base64,/.test(doc.signature || '') ? `<br><img src="${doc.signature}" style="height:22mm" alt="signature">` : ''}</div>` : '';
     const out = { title: `${isQ ? 'Quotation' : isCN ? 'Credit note' : 'Tax invoice'} ${doc.number}`, filename: doc.number.replace(/[\/]/g, '-'), body: body + accepted, ref: doc.number, date: doc.date, label: bi(S, 'Authorised signatory', 'المفوّض بالتوقيع'), ...(isQ ? {} : { stamp: false, signature: false, legal: true })   /* invoices and credit notes: no signature lines */ };
     if (isQ && !(q && q.get && q.get('cover') === '0')) {          // quotations open with the brand cover page
-      const cur = S.currency || 'AED', u = me && me.id ? ctx.db.prepare('SELECT username,display_name,job_title,mobile FROM users WHERE id=?').get(me.id) : null;   // signed by the person who issues it (profile)
+      const cur = S.currency || 'AED', u = me && me.id ? ctx.db.prepare('SELECT username,display_name,job_title,mobile,email FROM users WHERE id=?').get(me.id) : null;   // signed by the person who issues it (profile)
       out.cover = cover(S, ctx.brand, { ref: doc.number, date: doc.date, to: doc.client_name, subtitle: doc.project_name, title_ar: S.print_arabic === '1' ? 'عرض سعر' : '',
         attention: doc.attention, rows: [['Project', doc.project_name], ['Location', doc.location], ['Plot No.', doc.plot_no], ['NOC Reference', doc.noc_ref], ['Scope of Work', doc.scope || (doc.items[0] || {}).description], ['Contract Basis', doc.contract_basis], ['Validity', `${doc.validity_days} days from date of issue`]],
         payment: payStages(doc.payment_terms),
         totals: doc.vat_pct > 0 ? [[`TOTAL AMOUNT (Excl. VAT ${doc.vat_pct}%)`, `${cur} ${money(doc.subtotal)}`], [`TOTAL INCLUSIVE OF VAT ${doc.vat_pct}%`, `${cur} ${money(doc.total)}`]] : [['TOTAL AMOUNT', `${cur} ${money(doc.total)}`]],
         intro: 'We are pleased to submit our quotation for the above-mentioned works. The detailed Bill of Quantities is attached herewith. We trust our offer meets your requirements and remain at your disposal for any clarification.',
-        signer: u ? { name: u.display_name || u.username, title: u.job_title, contact: [u.mobile, S.email].filter(Boolean).join(' · ') } : {} });
+        signer: u ? { name: u.display_name || u.username, title: u.job_title, contact: [u.mobile, u.email || S.email].filter(Boolean).join(' · ') } : {} });   // own e-mail under the name; the letterhead shows the company's
       out.stamp = false; out.signature = false;                    // signed and stamped once, on the cover
     }
     if (isQ) {
@@ -45,10 +45,10 @@ module.exports = ctx => {
 
   // the person who issues a quotation signs it (profile: name, job title, mobile; e-mail of the linked Microsoft account, else the company's)
   const signerOf = (me, S) => {
-    const u = me && me.id ? ctx.db.prepare('SELECT username,display_name,job_title,mobile FROM users WHERE id=?').get(me.id) : null;
+    const u = me && me.id ? ctx.db.prepare('SELECT username,display_name,job_title,mobile,email FROM users WHERE id=?').get(me.id) : null;
     if (!u) return {};
     let mail = ''; try { mail = ctx.db.prepare('SELECT email FROM m365_connections WHERE user_id=?').get(me.id)?.email || ''; } catch { /* no Microsoft link table */ }
-    return { name: u.display_name || u.username, title: u.job_title, contact: [mail || S.email, u.mobile].filter(Boolean).join(' · ') };
+    return { name: u.display_name || u.username, title: u.job_title, contact: [u.email || mail || S.email, u.mobile].filter(Boolean).join(' · ') };
   };
   ctx.renderPage = (kind, id, me, autoprint = false, q) => {
     // a quotation where TRIGON is the subcontractor prints on the brand template (Letterhead A); every other one as before

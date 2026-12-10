@@ -214,7 +214,7 @@ Menu: **Settings** → **Email sending**.
 <!--/img-->
 
 ### 2.5 My profile (email signature)
-Menu: **Settings** → **My profile**. Enter **Full name**, **Job title**, **Mobile** → **Save**. These appear in the signature of every email you send from the system.
+Menu: **Settings** → **My profile**. Enter **Full name**, **Job title**, **Mobile** and **My e-mail** → **Save**. These appear in the signature of every email you send from the system and under your name on quotation covers. The letterhead at the top keeps the company e-mail from Settings (e.g. info@…); without your own e-mail, the company one is used in the signature too.
 
 ### 2.6 Change your password
 Menu: **Settings** → **Change password** → type your **current password**, then the new one → **Change**. Your other devices are signed out automatically. For stronger protection switch on **two-step sign-in** (section 40).

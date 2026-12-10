@@ -105,6 +105,22 @@ server.listen(0, async () => {
       assert.ok(new Set(words.map(w => w.page)).size >= 2, 'cover + bill of quantities: 2+ pages'); assert.ok(text.includes('·Page2'), '"<ref> · Page 2" on the bill of quantities');
       console.log('✔ the PDF (Chrome): cover and bill of quantities on 2+ pages, "· Page 2" from page 2, totals exactly the quotation\'s, rate-only lines shown and not counted');
     }
+    // ---- e-mails: the letterhead shows the company's (Settings), the signature the signer's own (profile), else the company's ----
+    ok(await call('PUT', 'settings', { email: 'info@fake-co.test' }), 'company email');
+    assert.equal((await call('PUT', 'profile', { display_name: 'Fake Signer', job_title: 'Operations Manager', mobile: '+971 50 000 0000', email: 'not-an-email' })).s, 400, 'a wrong address is refused');
+    const pf = ok(await call('PUT', 'profile', { display_name: 'Fake Signer', job_title: 'Operations Manager', mobile: '+971 50 000 0000', email: ' Signer@Fake-Co.test ' }), 'own email');
+    assert.equal(pf.email, 'signer@fake-co.test');
+    ok(await call('PUT', 'quotes/' + q, { contract_role: 'main' }), 'main again');
+    const mainMail = (await html(q)).t, at = mainMail.indexOf('<div class="cv-sign">'), head = mainMail.slice(mainMail.indexOf('<body>'), at), sign = mainMail.slice(at);
+    assert.ok(/info@fake-co\.test/.test(head) && !/signer@fake-co\.test/.test(head), 'letterhead: the company e-mail');
+    assert.ok(/signer@fake-co\.test/.test(sign.slice(0, 2000)), 'quotation cover signature: the signer\'s own e-mail');
+    ok(await call('PUT', 'quotes/' + q, { contract_role: 'sub' }), 'sub again');
+    const subMail = (await html(q)).t; assert.match(subMail, /signer@fake-co\.test · \+971 50 000 0000/, 'subcontractor cover: own e-mail under the name');
+    const sig = ctx.signature(ctx.db.prepare("SELECT id,username FROM users WHERE username='boss'").get()).html;
+    assert.match(sig, /E: signer@fake-co\.test/, 'e-mail signature: own address'); assert.doesNotMatch(sig, /info@fake-co/);
+    ok(await call('PUT', 'profile', { display_name: 'Fake Signer', job_title: 'Operations Manager', mobile: '+971 50 000 0000', email: '' }), 'no own email');
+    assert.match(ctx.signature(ctx.db.prepare("SELECT id,username FROM users WHERE username='boss'").get()).html, /E: info@fake-co\.test/, 'no own e-mail: the company one, as before');
+    console.log('✔ e-mails: the letterhead shows the company e-mail (Settings); the signer\'s own e-mail (profile) goes under their name on quotation covers and in the e-mail signature; without one, the company e-mail as before; wrong addresses refused');
     console.log('\nQUOTE TEMPLATE TESTS PASSED');
   } catch (e) { console.error(e); process.exitCode = 1; }
   finally { try { proc && proc.kill('SIGKILL'); } catch { /* gone */ } server.close(); setTimeout(() => process.exit(process.exitCode || 0), 100); }
