@@ -87,13 +87,14 @@ module.exports = ctx => {
   }
   // configuration changes are audited (names / hosts / flags only: never the webhook URL, which carries a signature)
   function noteBizConfig(c) {
-    const fp = crypto.createHash('sha256').update(JSON.stringify([c.sp.enabled, c.sp.siteId, c.sp.driveId, c.sp.root, c.teams.enabled, c.teams.host, c.teams.includeAmounts, c.outlook.enabled,
+    const e = env(), hrc = [e.M365_HR_ENABLED === '1', String(e.M365_HR_DRIVE_ID || '').trim(), String(e.M365_HR_LIBRARY || ''), String(e.M365_HR_GROUP || '')];
+    const fp = crypto.createHash('sha256').update(JSON.stringify([c.sp.enabled, c.sp.siteId, c.sp.driveId, c.sp.root, c.teams.enabled, c.teams.host, c.teams.includeAmounts, c.outlook.enabled, ...hrc,
       c.teams.url ? crypto.createHash('sha256').update(c.teams.url).digest('hex') : null])).digest('hex');
     const old = db.prepare("SELECT value FROM settings WHERE key='m365_biz_config_fp'").get()?.value;
     if (old === fp) return;
     db.prepare('INSERT OR REPLACE INTO settings VALUES(?,?)').run('m365_biz_config_fp', fp);
-    if (old !== undefined || c.sp.enabled || c.teams.enabled || c.outlook.enabled)
-      sysAudit('system', 'config-change', 0, `sharepoint=${c.sp.enabled ? (c.sp.configured ? 'on' : 'incomplete: ' + c.sp.missing.join(',')) : 'off'} root="${c.sp.root}" outlook=${c.outlook.enabled ? 'on' : 'off'} teams=${c.teams.enabled ? (c.teams.urlOk ? c.teams.host : 'invalid destination') : 'off'} amounts=${c.teams.includeAmounts ? 'shown' : 'hidden'}`);
+    if (old !== undefined || c.sp.enabled || c.teams.enabled || c.outlook.enabled || hrc[0])
+      sysAudit('system', 'config-change', 0, `hr-library=${hrc[0] ? `on "${hrc[2] || 'Trigon ERP Documents - HR'}"` : 'off'} sharepoint=${c.sp.enabled ? (c.sp.configured ? 'on' : 'incomplete: ' + c.sp.missing.join(',')) : 'off'} root="${c.sp.root}" outlook=${c.outlook.enabled ? 'on' : 'off'} teams=${c.teams.enabled ? (c.teams.urlOk ? c.teams.host : 'invalid destination') : 'off'} amounts=${c.teams.includeAmounts ? 'shown' : 'hidden'}`);
   }
 
   // ---------- health (last success / failure per feature; no secrets) ----------
@@ -238,8 +239,8 @@ module.exports = ctx => {
     return queued(c, entity, rid, k.docType, fpOf(kFp(k, r)), async () => recordJob(c, entity, k, r, rid, await recordPdf(entity, rid, me), me.username));
   }
   // attachments (documents table): supplier papers, delivery notes, drawings, site photos… copied, never moved; the source stays in the ERP.
-  // Each goes to its place by its type (what the user typed as the type, else the file: images → Site Photos). Employee and company papers
-  // (HR / private) are never copied.
+  // Each goes to its place by its type (what the user typed as the type, else the file: images → Site Photos). Employee papers go to the
+  // separate HR library instead (modules/m365hr.js); company papers are never copied.
   const partyFolder = id => { const p = db.prepare('SELECT name, type FROM parties WHERE id=?').get(id); return [p && p.type === 'client' ? 'Clients' : 'Suppliers', (p && p.name) || `Party ${id}`]; };
   const supplierSide = t => t === 'Invoices' ? 'Supplier Invoices' : t;      // an invoice attached to a supplier / bill / PO / subcontract is the supplier's
   const projOfRow = (table, id) => db.prepare(`SELECT project_id FROM ${table} WHERE id=?`).get(id)?.project_id;
@@ -298,6 +299,8 @@ module.exports = ctx => {
     try { const out = await job(); synced(entity, id, type, fp, 'manual'); return out; }
     catch (e) { if (autoCfg(c).on && e.code !== 'not_ready') retryLater(entity, id, type, fp, e); throw e; }
   }
+  // employee papers: their own library, folders and rules (modules/m365hr.js), on the same queue
+  const HR = require('./m365hr')(ctx, { env, now, fail, sysAudit, mark, appGraph, fpOf, retryLater, docRow, faultOn, uploadUrlOk, backoffMs, SYS, STANDALONE, MAX_UPLOAD, MAX_SESSION, CHUNK });
   // the reconciler: queue every ready record / attachment whose current version is not in SharePoint yet
   function scan(a) {
     const out = { queued: 0, adopted: 0 }, t = now(), byKey = new Map(), lastUp = new Map();     // the mapping, read once per scan
@@ -335,6 +338,7 @@ module.exports = ctx => {
   async function syncOne(c, a, d) {
     const drop = () => d.item_id ? db.prepare("UPDATE m365_documents SET status='uploaded', want_fp=src_fp, next_attempt_at=NULL, error=NULL, updated_at=? WHERE id=?").run(now(), d.id)
       : db.prepare('DELETE FROM m365_documents WHERE id=?').run(d.id);
+    if (HR.isHr(d.entity)) return HR.syncOne(c, HR.cfg(c), d);      // never through the projects library
     let fp = null;
     try {
       if (d.entity === 'documents') {
@@ -355,14 +359,21 @@ module.exports = ctx => {
   const envNum = (k, def, lo, hi) => { const n = +(env()[k] || def); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : def; };
   let running = false, lastScan = 0, dirty = true, lastRun = null;
   ctx.m365SyncTick = async ({ force = false } = {}) => {
-    const c = bizCfg(), a = autoCfg(c); if (!a.on) return { skipped: 'off' };
+    const c = bizCfg(), a = autoCfg(c), hc = HR.cfg(c); if (!a.on && !hc.on) return { skipped: 'off' };
     if (running) return { skipped: 'busy' };
-    running = true; const res = { queued: 0, adopted: 0, uploaded: 0, failed: 0, dropped: 0 };
+    running = true; const res = { queued: 0, adopted: 0, uploaded: 0, failed: 0, dropped: 0, skipped: 0, folders: 0 };
     try {
-      if (force || dirty || Date.now() - lastScan > envNum('M365_SYNC_SCAN_SECONDS', 300, 10, 86400) * 1000) { dirty = false; lastScan = Date.now(); Object.assign(res, scan(a)); }
-      const stuck = new Date(Date.now() - 300e3).toISOString();
-      const due = db.prepare("SELECT * FROM m365_documents WHERE ((status IN ('queued','failed') AND next_attempt_at IS NOT NULL AND next_attempt_at<=?) OR (status='uploading' AND want_fp IS NOT NULL AND updated_at<?)) ORDER BY next_attempt_at, id DESC LIMIT ?")
-        .all(now(), stuck, envNum('M365_SYNC_BATCH', 10, 1, 100));
+      if (force || dirty || Date.now() - lastScan > envNum('M365_SYNC_SCAN_SECONDS', 300, 10, 86400) * 1000) {
+        dirty = false; lastScan = Date.now();
+        if (a.on) Object.assign(res, scan(a));
+        const x = HR.scan(c, hc); res.queued += x.queued;
+      }
+      const stuck = new Date(Date.now() - 300e3).toISOString(), batch = envNum('M365_SYNC_BATCH', 10, 1, 100);
+      if (hc.on) res.folders = await HR.folders(c, hc, batch);
+      // only the parts that are switched on (the HR library and the projects library are separate settings)
+      const hrIn = HR.ENTITIES.map(x => `'${x}'`).join(','), only = !a.on ? `AND entity IN (${hrIn})` : !hc.on ? `AND entity NOT IN (${hrIn})` : '';
+      const due = db.prepare(`SELECT * FROM m365_documents WHERE ((status IN ('queued','failed') AND next_attempt_at IS NOT NULL AND next_attempt_at<=?) OR (status='uploading' AND want_fp IS NOT NULL AND updated_at<?)) ${only} ORDER BY next_attempt_at, id DESC LIMIT ?`)
+        .all(now(), stuck, batch);
       for (const d of due) res[await syncOne(c, a, d)]++;
       lastRun = { at: now(), ...res };
     } finally { running = false; }
@@ -386,7 +397,8 @@ module.exports = ctx => {
   };
   function syncStatus() {
     const a = autoCfg(), q = db.prepare("SELECT SUM(status='queued') queued, SUM(status='failed' AND next_attempt_at IS NOT NULL) retrying, SUM(status='failed' AND next_attempt_at IS NULL) stopped, SUM(status='uploaded') uploaded, SUM(status='uploading') uploading FROM m365_documents").get();
-    const failures = db.prepare("SELECT entity, entity_id, doc_type, file_name, error, fails, next_attempt_at, updated_at FROM m365_documents WHERE status='failed' ORDER BY updated_at DESC LIMIT 15").all();
+    const failures = db.prepare("SELECT entity, entity_id, doc_type, file_name, error, fails, next_attempt_at, updated_at FROM m365_documents WHERE status='failed' ORDER BY updated_at DESC LIMIT 15").all()
+      .map(f => HR.isHr(f.entity) ? { ...f, file_name: null } : f);   // an employee file's name is not shown (it can carry an ID number)
     return { on: a.on, attachments: a.attachments, from: a.from, worker: !workerOff(), queue: Object.fromEntries(Object.entries(q).map(([k, v]) => [k, v || 0])), last_run: lastRun, failures };
   }
 
@@ -528,7 +540,8 @@ module.exports = ctx => {
     const counts = db.prepare("SELECT status, COUNT(*) n FROM m365_documents GROUP BY status").all().reduce((o, x) => (o[x.status] = x.n, o), {});
     return { ...pub, sharepoint: { ...pub.sharepoint, missing: c.sp.missing, root: c.sp.root, site_name: names.site || null, library_name: names.drive || null, documents: counts, health: h.sharepoint || null, sync: syncStatus() },
       outlook: { ...pub.outlook, permission: 'Mail.Send (delegated)', health: h.outlook || null },
-      teams: { ...pub.teams, destination_ok: c.teams.urlOk, destination_host: c.teams.urlOk ? c.teams.host : null, amounts_shown: c.teams.includeAmounts, health: h.teams || null } };
+      teams: { ...pub.teams, destination_ok: c.teams.urlOk, destination_host: c.teams.urlOk ? c.teams.host : null, amounts_shown: c.teams.includeAmounts, health: h.teams || null },
+      hr: { ...HR.adminStatus(c), health: h.sharepoint_hr || null } };   // employee documents (administrators only)
   }
 
   // ---------- migration of existing attachments (dry run by default; never deletes; resumable through m365_documents) ----------
@@ -555,7 +568,7 @@ module.exports = ctx => {
 
   return {
     async handle(req, res, url, [a, b, c, d, e2], me) {
-      if (a !== 'm365' || !['integrations', 'documents', 'attachments', 'mail', 'sharepoint', 'teams', 'outlook', 'migrate', 'sync', 'rfq-send'].includes(b)) return false;
+      if (a !== 'm365' || !['integrations', 'documents', 'attachments', 'mail', 'sharepoint', 'teams', 'outlook', 'migrate', 'sync', 'rfq-send', 'hr'].includes(b)) return false;
       if (STANDALONE) return send(res, 404, { error: 'Microsoft 365 is not available in the standalone edition' }), true;
       const m = req.method;
       try {
@@ -587,7 +600,25 @@ module.exports = ctx => {
           const granted = ctx.m365Granted(me.id); const who = await userGraph(cfg, me.id, 'GET', '/me?$select=mail,userPrincipalName');
           return send(res, 200, { ok: 1, mailbox: who.mail || who.userPrincipalName || null, can_send: granted.includes('Mail.Send') }), true;
         }
+        // the Microsoft 365 box of an employee file: whoever may see the employee's documents; the folder link only for the HR group
+        if (b === 'hr' && c === 'employee' && /^\d+$/.test(d || '') && m === 'GET') {
+          if (!(ctx.docAllowed ? ctx.docAllowed(me.role, 'employee', false) : me.role === 'admin')) throw fail(403, 'your role does not allow this action');
+          return send(res, 200, HR.employeeStatus(me, bizCfg(), +d)), true;
+        }
         if (me.role !== 'admin') return send(res, 403, { error: 'your role does not allow this action' }), true;   // below: administrators only
+        if (b === 'hr' && c === 'test' && m === 'POST') {          // reads the library's name only; writes nothing
+          if (limited('test:' + me.id, 10, 600e3)) throw fail(429, 'Too many tests — wait a few minutes');
+          const r = await HR.test(bizCfg()); audit(req, 'sharepoint-hr-test', 'm365', 0, `HR library "${r.library_name}"`); return send(res, 200, r), true;
+        }
+        if (b === 'hr' && c === 'migrate' && m === 'POST') {       // dry run unless {execute:true}: lists each file and its place; executing queues them
+          if (limited('mig:' + me.id, 10, 3600e3)) throw fail(429, 'Too many — wait a while');
+          const x = await readBody(req).catch(() => ({})), cfg = bizCfg(), execute = x && x.execute === true;
+          if (execute && !HR.cfg(cfg).on) throw fail(503, 'Saving employee documents is not switched on', 'not_configured');
+          const rep = HR.migrate(cfg, { execute, limit: x && x.limit });
+          audit(req, 'sharepoint-hr-migrate', 'm365', 0, `${execute ? 'executed' : 'dry run'}: planned ${rep.planned}, queued ${rep.queued}, unchanged ${rep.unchanged}`);
+          if (execute) { dirty = true; setImmediate(() => ctx.m365SyncTick({ force: true }).catch(() => {})); }
+          return send(res, 200, rep), true;
+        }
         if (b === 'sharepoint' && c === 'test' && m === 'POST') {
           if (limited('test:' + me.id, 10, 600e3)) throw fail(429, 'Too many tests — wait a few minutes');
           const cfg = bizCfg(); noteBizConfig(cfg); if (!cfg.sp.configured) throw fail(503, cfg.sp.enabled ? `SharePoint is not configured (${cfg.sp.missing.join(', ')})` : 'SharePoint is not switched on');
@@ -609,7 +640,7 @@ module.exports = ctx => {
         if (b === 'sync' && m === 'GET') return send(res, 200, syncStatus()), true;
         if (b === 'sync' && ['run', 'retry'].includes(c) && m === 'POST') {    // run the queue now / retry every failed document now
           if (limited('sync:' + me.id, 20, 600e3)) throw fail(429, 'Too many — wait a few minutes');
-          if (!autoCfg().on) throw fail(503, 'Automatic SharePoint saving is not switched on', 'not_configured');
+          if (!autoCfg().on && !HR.cfg(bizCfg()).on) throw fail(503, 'Automatic SharePoint saving is not switched on', 'not_configured');
           const n = c === 'retry' ? db.prepare("UPDATE m365_documents SET next_attempt_at=?, fails=0 WHERE status='failed'").run(now()).changes : 0;
           audit(req, c === 'retry' ? 'sharepoint-retry-all' : 'sharepoint-sync-now', 'm365', 0, c === 'retry' ? `${n} failed document(s) queued again` : 'queue run requested');
           dirty = true; setImmediate(() => ctx.m365SyncTick({ force: true }).catch(() => {}));

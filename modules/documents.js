@@ -12,7 +12,11 @@ const MAX = 8 * 1024 * 1024;
 // the structured document type of an attachment (chosen from a fixed list; decides its SharePoint folder). Empty = not chosen (older
 // attachments: the folder is then inferred from the free-text category); anything not on the list is stored as 'other'.
 const DOC_TYPE_KEYS = ['drawing', 'delivery_note', 'supplier_invoice', 'contract', 'rfi', 'submittal', 'hse', 'site_photo', 'other'];
-const normDocType = v => { if (v == null || String(v).trim() === '') return null; const k = String(v).trim().toLowerCase(); return DOC_TYPE_KEYS.includes(k) ? k : 'other'; };
+// an employee's attachments use the HR types instead (lib/hrdocs.js: they decide the folder in the HR library)
+const { HR_DOC_TYPE_KEYS } = require('../lib/hrdocs');
+const normDocType = (v, entity) => { if (v == null || String(v).trim() === '') return null; const k = String(v).trim().toLowerCase(), keys = entity === 'employee' ? HR_DOC_TYPE_KEYS : DOC_TYPE_KEYS; return keys.includes(k) ? k : 'other'; };
+// what the audit log keeps of an employee's file: its number and type only (a file name can carry a passport or Emirates ID number)
+const auditName = (entity, name, docType) => entity === 'employee' ? `type ${docType || 'none'}` : name;
 
 module.exports = ctx => {
   const { db, send, bad, audit, readBody, today } = ctx;
@@ -39,8 +43,8 @@ module.exports = ctx => {
         if (f.buf.length > MAX) bad('File is larger than 8 MB');
         const name = String(body.name || 'file').replace(/[\r\n"\\/]/g, '_').slice(0, 120);
         const r = db.prepare('INSERT INTO documents(entity,entity_id,category,doc_type,name,mime,size,data,expiry_date,uploaded_by,created) VALUES(?,?,?,?,?,?,?,?,?,?,?)')
-          .run(body.entity, +body.entity_id || 0, body.category || '', normDocType(body.doc_type), name, f.mime, f.buf.length, f.buf, body.expiry_date || null, me.username, today());
-        audit(req, 'upload', 'documents', Number(r.lastInsertRowid), `${body.entity} ${body.entity_id || ''}: ${name}`);
+          .run(body.entity, +body.entity_id || 0, body.category || '', normDocType(body.doc_type, body.entity), name, f.mime, f.buf.length, f.buf, body.expiry_date || null, me.username, today());
+        audit(req, 'upload', 'documents', Number(r.lastInsertRowid), `${body.entity} ${body.entity_id || ''}: ${auditName(body.entity, name, normDocType(body.doc_type, body.entity))}`);
         return send(res, 200, { id: Number(r.lastInsertRowid) }), true;
       }
       const d = db.prepare('SELECT * FROM documents WHERE id=?').get(+b);
@@ -53,10 +57,10 @@ module.exports = ctx => {
       if (!allowed(me.role, d.entity, true)) return send(res, 403, { error: 'your role does not allow this action' }), true;
       if (m === 'PUT') {
         const body = await readBody(req);
-        db.prepare('UPDATE documents SET category=?, doc_type=?, expiry_date=?, name=? WHERE id=?').run(body.category ?? d.category, body.doc_type !== undefined ? normDocType(body.doc_type) : d.doc_type, body.expiry_date || null, String(body.name || d.name).replace(/[\r\n"\\/]/g, '_'), d.id);
+        db.prepare('UPDATE documents SET category=?, doc_type=?, expiry_date=?, name=? WHERE id=?').run(body.category ?? d.category, body.doc_type !== undefined ? normDocType(body.doc_type, d.entity) : d.doc_type, body.expiry_date || null, String(body.name || d.name).replace(/[\r\n"\\/]/g, '_'), d.id);
         return send(res, 200, { ok: 1 }), true;
       }
-      if (m === 'DELETE') { db.prepare('DELETE FROM documents WHERE id=?').run(d.id); audit(req, 'delete', 'documents', d.id, d.name); return send(res, 200, { ok: 1 }), true; }
+      if (m === 'DELETE') { db.prepare('DELETE FROM documents WHERE id=?').run(d.id); audit(req, 'delete', 'documents', d.id, auditName(d.entity, d.name, d.doc_type)); return send(res, 200, { ok: 1 }), true; }
       return false;
     },
   };

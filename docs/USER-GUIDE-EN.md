@@ -1246,7 +1246,8 @@ Menu: **Employees**.
 <!--/img-->
 
 ### 18.2 After saving — open the employee again
-- **Attached documents**: upload passport, visa, Emirates ID, contract… with expiry dates.
+- **Attached documents**: upload passport, visa, Emirates ID, contract… with expiry dates. Choose the **Document type** (Passport, Emirates ID, MOHRE Contract, Medical, Warning…): it decides the employee's sub-folder in SharePoint.
+- **Microsoft 365 · Employee file** (when the administrator has switched on the HR library): shows whether the employee's papers are *Saved*, *Queued* or *Not saved* with the reason. Members of the TRIGON HR group also see **Open folder**.
 - **Employee portal account**: type **Username** and **Password (6+ chars)** → **Create account**. (Or **Reset password** if it exists.)
 - **Onboarding & offboarding** → **Start onboarding**: tick the 12 steps as they are done (work permit and MOHRE contract, medical, Emirates ID, health insurance, ILOE, WPS salary account, safety induction…).
 - **Notes & follow-up** with `@mentions`.
@@ -2070,9 +2071,16 @@ These appear only when the administrator has switched them on. Trigon ERP stays 
 
 **SharePoint: automatic.** You do not need to press anything. As soon as a document is issued or approved, the ERP saves its PDF in the company's SharePoint library, in the project's folder by type (for example `Trigon Civil Projects / P-101 - Villa / Purchase Orders / PO-0007.pdf`), and saves it again when it changes (SharePoint keeps the earlier versions).
 - Saved automatically: purchase orders once issued (and approved, if above the approval limit), quotations once sent, tax invoices and credit notes, subcontract agreements, approved subcontractor payment certificates, interim payment certificates and submitted payment applications. Drafts and cancelled orders are not saved. A void invoice is not printed, so its copy stays as it was issued.
-- **Attachments you add** are copied to the folder of their **Document type**: choose it from the list when you upload — Drawing, Delivery Note, Supplier Invoice, Contract, RFI, Submittal, HSE, Site Photo or Other (Other goes to *Documents*). The type you choose always decides the folder. If no type is chosen (older attachments), the folder is guessed from the description (e.g. *drawing*, *invoice*, *مخطط*); a picture goes to *Site Photos*. Employee and company papers are never copied.
+- **Attachments you add** are copied to the folder of their **Document type**: choose it from the list when you upload — Drawing, Delivery Note, Supplier Invoice, Contract, RFI, Submittal, HSE, Site Photo or Other (Other goes to *Documents*). The type you choose always decides the folder. If no type is chosen (older attachments), the folder is guessed from the description (e.g. *drawing*, *invoice*, *مخطط*); a picture goes to *Site Photos*. Company papers are never copied. Employee papers go to their own HR library (below), never to the projects library.
 - The **Microsoft 365** box on the record shows *Saved in SharePoint* (with **Open**), *Queued* (it will be saved within minutes) or *SharePoint upload failed* with the reason and the time of the next automatic try. If Microsoft is unavailable the ERP keeps trying by itself; nothing is lost and the record in the ERP never changes.
 - **Save now** / **Retry now** / **Update the copy** are still there if you want the copy at once.
+
+**Employee documents (HR library).** When the administrator has switched it on, each employee has a folder in a separate SharePoint library that only the TRIGON HR group can open: `T001 - <name>` with the sub-folders 01 Identity, 02 Contracts, 03 Medical & Insurance, 04 Leave, 05 Payroll, 06 Letters, 07 Disciplinary, 08 Training & HSE, 09 Offboarding and 99 Other.
+- Saved automatically: the employee's attachments (into the sub-folder of their **Document type**; no type → 99 Other), final payslips, issued HR letters (salary certificate, NOC…), approved leave and the final settlement.
+- File names look like `T002 - Passport - 2026-12-11.pdf`; the same name again becomes a new version of that file.
+- The folder belongs to the employee number: changing the name renames the folder. Folders of employees who left are kept.
+- Expiry dates and their alerts stay in the ERP. Nothing about employee documents is ever sent to Teams, Outlook or To Do.
+- Same queue and retries as project files: if Microsoft is down, the file is saved when it is back.
 
 **Send via Outlook.** Sends the record's PDF from **your own** mailbox (it appears in your Sent Items).
 - The first time: Settings → **Microsoft 365 account** → Disconnect, then Connect again, to allow sending.
@@ -2086,7 +2094,7 @@ These appear only when the administrator has switched them on. Trigon ERP stays 
 
 **Teams.** The administrator can connect one Teams channel. It receives a card when a purchase order needs approval, when it is approved, and for overdue deliveries, with **Open in Trigon ERP**. Approvals are still made in the ERP.
 
-**Administrator:** Settings → **Microsoft 365 integration** shows SharePoint (with the automatic saving queue: waiting, retrying, stopped, saved, the latest errors, **Run now** and **Retry all failed**; documents that failed three times also appear as a dashboard alert), Outlook and Teams, with **Test connection**, **Send a test notification**, **Send overdue purchase orders** and the **attachment migration plan** (a dry run that uploads nothing).
+**Administrator:** Settings → **Microsoft 365 integration** shows SharePoint (with the automatic saving queue: waiting, retrying, stopped, saved, the latest errors, **Run now** and **Retry all failed**; documents that failed three times also appear as a dashboard alert), Outlook and Teams, with **Test connection**, **Send a test notification**, **Send overdue purchase orders** and the **attachment migration plan** (a dry run that uploads nothing). Under *Employee documents (SharePoint)*: **Test HR library**, the **Employee documents migration plan** (a dry run that lists every existing file and its target, uploading nothing) and **Run the migration** (puts them in the saving queue). Setup steps: `docs/hr-sharepoint-setup.md`.
 
 ---
 
