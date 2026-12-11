@@ -89,6 +89,27 @@ server.listen(0, async () => {
     const list = ok(await call('GET', 'employees', null, admin));
     assert.equal(list.filter(e => JSON.stringify(e).toLowerCase().includes('t050')).map(e => e.id).join(), String(a));
 
+    // ---- where it shows: screens' data, payslip, letters, statement, portal, leave, payroll ----
+    const has = (txt, what) => assert.ok(String(txt).includes('T050'), `${what} shows the employee number`);
+    ok(await call('POST', 'payroll/generate', { month: '2026-01' }, admin));
+    const pr = ok(await call('GET', 'payroll?month=2026-01', null, admin)).find(r => r.employee_id === a); assert.equal(pr.employee_no, 'T050', 'payroll rows');
+    { const r = await call('GET', `doc/payslips/${pr.id}`, null, admin); assert.equal(r.s, 200); has(r.t, 'payslip'); assert.match(r.t, /Employee No\./); }
+    for (const type of ['salary_certificate', 'noc']) {
+      const lt = ok(await call('POST', 'hr/letters', { type, employee_id: a, purpose: 'bank' }, admin));
+      const r = await call('GET', `doc/letter/${lt.id}`, null, admin); assert.equal(r.s, 200); has(r.t, type); assert.match(r.t, /الرقم الوظيفي T050/, type + ' (Arabic)');
+    }
+    assert.equal(ok(await call('GET', 'hr/letters', null, admin)).find(l => l.employee_id === a).employee_no, 'T050', 'letters list');
+    ok(await call('POST', 'hr/leave', { employee_id: a, type: 'annual', start_date: '2026-02-01', end_date: '2026-02-02' }, admin));
+    assert.equal(ok(await call('GET', 'hr/leave', null, admin)).find(l => l.employee_id === a).employee_no, 'T050', 'leave list');
+    assert.equal(ok(await call('GET', 'hr/balances', null, admin)).find(l => l.employee_id === a).employee_no, 'T050', 'leave balances');
+    assert.ok(ok(await call('GET', 'attendance?date=2026-01-05', null, admin)).roster.some(r => r.id === a && r.employee_no === 'T050'), 'attendance roster');
+    assert.equal(ok(await call('GET', 'staff_statements', null, admin)).rows.find(r => r.id === a).employee_no, 'T050', 'statements list');
+    assert.equal(ok(await call('GET', `staff_statements/${a}?to=2026-12-31`, null, admin)).employee.employee_no, 'T050', 'statement');
+    { const r = await call('GET', `doc/employee_statement/${a}?to=2026-12-31`, null, admin); assert.equal(r.s, 200); has(r.t, 'printed statement'); }
+    ok(await call('POST', 'users', { username: 'worker', password: 'secret12', role: 'employee', employee_id: a }, admin));
+    const worker = await login('worker');
+    assert.equal(ok(await call('GET', 'me', null, worker)).employee.employee_no, 'T050', 'My portal');
+
     console.log('employee number tests passed');
     process.exit(0);
   } catch (e) { console.error(e); process.exit(1); }

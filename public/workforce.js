@@ -35,7 +35,7 @@ PAGES.portal = async () => {
 };
 
 // ---- approvals ----
-const approvalRows = q => q.map(it => { const r = it.record; return `<div style="padding:10px 0;border-bottom:1px solid #e6e2d8"><b>${esc(it.employee)}</b> — ${it.kind === 'leave' ? `${lt(r.type)} ${esc(r.start_date)} → ${esc(r.end_date)} (${r.days} ${tr('يوم', 'days')})` : `${tr(...REQT[r.type])}${r.amount ? ' — ' + money(r.amount) : ''}`}
+const approvalRows = q => q.map(it => { const r = it.record; return `<div style="padding:10px 0;border-bottom:1px solid #e6e2d8"><b>${empNo(it.employee_no)}${esc(it.employee)}</b> — ${it.kind === 'leave' ? `${lt(r.type)} ${esc(r.start_date)} → ${esc(r.end_date)} (${r.days} ${tr('يوم', 'days')})` : `${tr(...REQT[r.type])}${r.amount ? ' — ' + money(r.amount) : ''}`}
   <div class="muted" style="font-size:12px">${tr('المستوى', 'Level')} ${it.level}/${it.levels}${it.balance ? ` · ${tr('رصيد الإجازة', 'leave balance')} ${it.balance.balance}` : ''}${r.reason || r.details ? ' · ' + esc(r.reason || r.details) : ''}${it.history.map(h => ` · ${MK.ok}${esc(h.by)}${h.note ? ': ' + esc(h.note) : ''}`).join('')}</div>
   <div class="bar" style="margin-top:6px"><button class="btn sm" data-ap="${it.step_id}">${tr('موافقة', 'Approve')}</button><button class="btn sec sm" data-rj="${it.step_id}">${tr('رفض', 'Reject')}</button></div></div>`; }).join('');
 const wireApprovals = root => {
@@ -65,7 +65,7 @@ PAGES.attendance = async () => {
   <p class="muted">${tr('أوقات الدخول والخروج تأتي من الجوال. الساعات الإضافية تُحسب حسب القانون: بعد ساعات العمل اليومية وساعة الراحة، +٢٥٪ نهاراً و+٥٠٪ ليلاً (١٠م–٤ص) ويوم الراحة. أي تعديل يدوي هنا يبقى ولا يُستبدل بالتسجيل من الجوال.', 'In/out times come from the phone. Overtime follows the law: after the daily hours and the 1-hour break, +25% by day, +50% at night (10pm–4am) and on the rest day. A manual change here is kept; phone clocking does not overwrite it.')}</p>
   <div class="tw"><table><thead><tr><th>${tr('الموظف', 'Employee')}</th><th>${tr('دخول / خروج', 'In / out')}</th><th>${tr('الحالة', 'Status')}</th><th class="n">${tr('إضافي +٢٥٪', 'OT +25%')}</th><th class="n">${tr('إضافي +٥٠٪', 'OT +50%')}</th><th>${tr('المشروع', 'Project')}</th><th>${tr('ملاحظة', 'Note')}</th></tr></thead><tbody>
   ${a.roster.map(e => { const r = byEmp[e.id] || { status: 'present', ot_normal_hours: 0, ot_special_hours: 0, project_id: e.project_id, note: '' }, es = evOf(e.id);
-    return `<tr data-e="${e.id}"><td>${esc(e.name)}<div class="muted">${esc(e.designation || '')}</div></td>
+    return `<tr data-e="${e.id}"><td>${empNo(e.employee_no)}${esc(e.name)}<div class="muted">${esc(e.designation || '')}</div></td>
     <td>${r.check_in ? `${esc(r.check_in)} → ${esc(r.check_out || '…')}<div class="muted" style="font-size:12px">${r.worked_hours ?? ''} ${tr('ساعة', 'h')} ${es.filter(x => x.lat != null).slice(-1).map(x => `· <a target="_blank" rel="noopener" href="https://maps.google.com/?q=${x.lat},${x.lng}">${tr('الخريطة', 'map')}</a>`).join('')}</div>${flagTags(r.flags)}` : '<span class="muted">—</span>'}</td>
     <td><select data-f="status">${Object.entries(ATT_ST).map(([k, v]) => `<option value="${k}" ${r.status === k ? 'selected' : ''}>${tr(...v)}</option>`).join('')}</select></td>
     <td class="n"><input data-f="ot_normal_hours" type="number" step="any" style="width:70px" value="${r.ot_normal_hours}"></td><td class="n"><input data-f="ot_special_hours" type="number" step="any" style="width:70px" value="${r.ot_special_hours}"></td>
@@ -79,7 +79,7 @@ PAGES.attendance = async () => {
     const hr = ['admin', 'hr'].includes(ME.role);
     const m = modal(`<h2>${tr('تسجيل حضور الفريق', 'Clock in my crew')}</h2><p class="muted">${tr('للعمال بدون هاتف: اختر الأسماء، ويُسجَّل الوقت الحالي مع موقع هاتفك.', 'For workers without a phone: tick the names; the current time is recorded with your phone’s location.')}</p>
       <div class="f2"><div class="f"><label>${tr('النوع', 'Type')}</label><select name="kind"><option value="in">${tr('دخول', 'In')}</option><option value="out">${tr('خروج', 'Out')}</option></select></div>${hr ? `<div class="f"><label>${tr('وقت سابق (تصحيح من الموارد البشرية)', 'Past time (HR correction)')}</label><input name="at" type="datetime-local"></div>` : ''}</div>
-      <div style="max-height:45vh;overflow:auto">${a.roster.map(e => `<label style="display:flex;gap:8px;align-items:center;padding:4px 0"><input type="checkbox" style="width:auto" value="${e.id}"> ${esc(e.name)}</label>`).join('')}</div>
+      <div style="max-height:45vh;overflow:auto">${a.roster.map(e => `<label style="display:flex;gap:8px;align-items:center;padding:4px 0"><input type="checkbox" style="width:auto" value="${e.id}"> ${empNo(e.employee_no)}${esc(e.name)}</label>`).join('')}</div>
       <div class="acts"><button class="btn" id="go">${tr('تسجيل', 'Record')}</button><button class="btn sec" id="cancel">${tr('إلغاء', 'Cancel')}</button></div>`);
     $('#cancel', m).onclick = closeModal;
     $('#go', m).onclick = guard(async () => {
@@ -99,7 +99,7 @@ PAGES.hrdash = async () => {
   const [iss, fl] = await Promise.all([api('GET', 'hr/compliance?month=' + month), api('GET', 'hr/flows')]);
   const card = document.createElement('div'); card.className = 'card';
   card.innerHTML = `<div class="bar"><h2>${tr('الالتزام بقانون العمل', 'Labour-law compliance')}</h2><span class="sp"></span><input type="month" id="hrm" value="${month}" style="width:auto"></div>
-    ${iss.length ? `<div class="tw"><table><thead><tr><th>${tr('الموظف', 'Employee')}</th><th>${tr('التاريخ', 'Date')}</th><th>${tr('الملاحظة', 'Issue')}</th><th>${tr('المرجع', 'Reference')}</th></tr></thead><tbody>${iss.map(i => `<tr><td>${esc(i.employee)}</td><td>${esc(i.date)}</td><td>${tr(...(RULE[i.rule] || [i.rule, i.rule]))}<div class="muted" style="font-size:12px">${esc(i.detail)}</div></td><td class="muted">${esc(i.law)}</td></tr>`).join('')}</tbody></table></div>` : `<p class="pos">${MK.ok}${tr('لا توجد مخالفات هذا الشهر', 'No issues this month')}</p>`}`;
+    ${iss.length ? `<div class="tw"><table><thead><tr><th>${tr('الموظف', 'Employee')}</th><th>${tr('التاريخ', 'Date')}</th><th>${tr('الملاحظة', 'Issue')}</th><th>${tr('المرجع', 'Reference')}</th></tr></thead><tbody>${iss.map(i => `<tr><td>${empNo(i.employee_no)}${esc(i.employee)}</td><td>${esc(i.date)}</td><td>${tr(...(RULE[i.rule] || [i.rule, i.rule]))}<div class="muted" style="font-size:12px">${esc(i.detail)}</div></td><td class="muted">${esc(i.law)}</td></tr>`).join('')}</tbody></table></div>` : `<p class="pos">${MK.ok}${tr('لا توجد مخالفات هذا الشهر', 'No issues this month')}</p>`}`;
   $('#main').append(card);
   $('#hrm').onchange = e => { sessionStorage.hrm = e.target.value; render(); };
   const opts = ['line_manager', 'role:hr', 'role:admin', 'role:manager', 'role:accountant'];

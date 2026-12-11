@@ -449,7 +449,7 @@ function audit(req, action, tbl, rec, detail = '') {
 }
 const monthOk = m => /^\d{4}-(0[1-9]|1[0-2])$/.test(m || '');
 function payrollRows(month) {
-  return db.prepare(`SELECT p.*, e.name, e.person_code, e.routing_code, e.iban, e.designation FROM payroll p JOIN employees e ON e.id=p.employee_id WHERE p.month=? ORDER BY e.name`).all(month)
+  return db.prepare(`SELECT p.*, e.name, e.employee_no, e.person_code, e.routing_code, e.iban, e.designation FROM payroll p JOIN employees e ON e.id=p.employee_id WHERE p.month=? ORDER BY e.name`).all(month)
     .map(r => ({ ...r, deduction_ratio: r.gross ? r.deductions / r.gross : 0 }));
 }
 // days of the month the employee is on the payroll: a full month is 30 days whatever its length (February included)

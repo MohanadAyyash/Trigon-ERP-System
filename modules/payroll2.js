@@ -150,7 +150,7 @@ module.exports = ctx => {
     async handle(req, res, url, [a, b, c], me) {
       if (a !== 'hr' || b !== 'loans') return false;
       if (req.method === 'GET') {
-        const rows = db.prepare('SELECT l.*, e.name FROM loans l JOIN employees e ON e.id=l.employee_id ORDER BY l.id DESC').all();
+        const rows = db.prepare('SELECT l.*, e.name, e.employee_no FROM loans l JOIN employees e ON e.id=l.employee_id ORDER BY l.id DESC').all();
         return send(res, 200, rows.map(l => ({ ...l, repaid: repaid(l.id), balance: balance(l), end_month: addMonths(l.start_month, l.installments - 1), monthly: round(l.amount / l.installments) }))), true;
       }
       // how an advance created from an approved request was paid out (bank by default)

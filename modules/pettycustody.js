@@ -69,7 +69,7 @@ module.exports = ctx => {
   // ---------------- requests ----------------
   // the accountant's limit counts everything of this employee asked for the same day (no splitting a request in two)
   const reqDayTotal = r => round(db.prepare("SELECT COALESCE(SUM(amount),0) s FROM petty_requests WHERE employee_id=? AND substr(created,1,10)=? AND status!='rejected'").get(r.employee_id, String(r.created || '').slice(0, 10)).s);
-  const reqView = r => ({ ...r, employee_name: emp(r.employee_id)?.name || '', held: held(r.employee_id) });
+  const reqView = r => ({ ...r, employee_name: emp(r.employee_id)?.name || '', employee_no: emp(r.employee_id)?.employee_no || '', held: held(r.employee_id) });
   function createRequest(x, eid, me) {
     if (!emp(eid)) bad('Select the employee');
     const amount = round(+x.amount); if (!(amount > 0)) bad('Enter the amount');
@@ -123,7 +123,7 @@ module.exports = ctx => {
     if (!t) { const er = new Error('not found'); er.status = 404; throw er; }
     const e = emp(t.employee_id), S = getSettings();
     const body = `<h1 style="font-size:16pt;margin:0 0 4mm">${bi(S, 'Acknowledgement of petty cash received', 'إقرار استلام عهدة نقدية')}</h1>
-      <p>${bi(S, 'Reference', 'المرجع')}: <b>PETTY-${t.id}</b> · ${bi(S, 'Date', 'التاريخ')}: <b>${esc(t.date)}</b></p>
+      <p>${bi(S, 'Reference', 'المرجع')}: <b>PETTY-${t.id}</b> · ${bi(S, 'Date', 'التاريخ')}: <b>${esc(t.date)}</b>${e && e.employee_no ? ` · ${bi(S, 'Employee No.', 'الرقم الوظيفي')}: <b>${esc(e.employee_no)}</b>` : ''}</p>
       <p style="margin-top:4mm">I, <b>${esc(e ? e.name : '')}</b>${e && e.designation ? `, ${esc(e.designation)}` : ''}, received <b>AED ${money(t.amount)}</b> in ${t.method === 'cash' ? 'cash' : 'a bank transfer'} as petty cash of ${esc(S.company_name || 'the company')}${t.note ? ` for: ${esc(t.note)}` : ''}.
         I will spend it on company business only, record each expense with its receipt, and return any amount not spent when asked or when I leave.</p>
       <p dir="rtl" style="margin-top:3mm">أقرّ أنا <b>${esc(e ? e.name : '')}</b> باستلام مبلغ <b>${money(t.amount)} درهم</b> ${t.method === 'cash' ? 'نقداً' : 'بتحويل بنكي'} كعهدة نقدية من ${esc(S.company_name_ar || S.company_name || 'الشركة')}${t.note ? ` لـ: ${esc(t.note)}` : ''}،
@@ -134,7 +134,7 @@ module.exports = ctx => {
 
   const custodians = () => {
     const ids = db.prepare('SELECT DISTINCT employee_id id FROM petty_topups WHERE employee_id IS NOT NULL UNION SELECT DISTINCT employee_id FROM petty_requests UNION SELECT DISTINCT employee_id FROM payments WHERE method=\'petty\' AND employee_id IS NOT NULL').all().map(r => r.id);
-    return ids.map(i => ({ id: i, name: emp(i)?.name || `#${i}`, status: emp(i)?.status || '', held: held(i), pending: pendingSpend(i) })).sort((a, b) => b.held - a.held || a.name.localeCompare(b.name));
+    return ids.map(i => ({ id: i, employee_no: emp(i)?.employee_no || '', name: emp(i)?.name || `#${i}`, status: emp(i)?.status || '', held: held(i), pending: pendingSpend(i) })).sort((a, b) => b.held - a.held || a.name.localeCompare(b.name));
   };
 
   return {
@@ -186,10 +186,10 @@ module.exports = ctx => {
         if (m === 'GET' && !b) {
           const st = ctx.pettyState ? ctx.pettyState() : null;
           return send(res, 200, { custodians: custodians(), float: st ? st.balance : null, held_by_employees: round(custodians().reduce((s, x) => s + x.held, 0)),
-            handovers: db.prepare("SELECT t.*, e.name employee_name FROM petty_topups t JOIN employees e ON e.id=t.employee_id ORDER BY t.date DESC, t.id DESC LIMIT 300").all(),
+            handovers: db.prepare("SELECT t.*, e.name employee_name, e.employee_no FROM petty_topups t JOIN employees e ON e.id=t.employee_id ORDER BY t.date DESC, t.id DESC LIMIT 300").all(),
             approved_requests: db.prepare("SELECT * FROM petty_requests WHERE status='approved' ORDER BY id").all().map(reqView) }), true;
         }
-        if (m === 'GET' && b && /^\d+$/.test(b)) { const e = emp(b); if (!e) return send(res, 404, { error: 'not found' }), true; return send(res, 200, { employee: { id: e.id, name: e.name }, held: held(e.id), available: ctx.custodyAvailable(e.id), moves: ctx.custodyMoves(e.id) }), true; }
+        if (m === 'GET' && b && /^\d+$/.test(b)) { const e = emp(b); if (!e) return send(res, 404, { error: 'not found' }), true; return send(res, 200, { employee: { id: e.id, employee_no: e.employee_no, name: e.name }, held: held(e.id), available: ctx.custodyAvailable(e.id), moves: ctx.custodyMoves(e.id) }), true; }
         if (m === 'POST' && (b === 'handover' || b === 'return')) { const x = await readBody(req); return send(res, 200, { id: moveCash(x, b === 'handover' ? 'topup' : 'return', me, req) }), true; }
         if (m === 'DELETE' && b && /^\d+$/.test(b)) {
           if (!FIN(me)) refuse('Only the accounts can delete a petty cash movement');

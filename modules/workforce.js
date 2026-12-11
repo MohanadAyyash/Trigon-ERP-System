@@ -100,7 +100,7 @@ module.exports = ctx => {
       const r = db.prepare(`SELECT * FROM ${TBL[s.kind]} WHERE id=?`).get(s.ref_id); if (!r || r.status !== 'pending') continue;
       if (me.employee_id && +r.employee_id === +me.employee_id && !ctx.selfApprover(me)) continue;   // own requests: only for the person named on the server
       const e = emp(r.employee_id), all = steps(s.kind, s.ref_id);
-      out.push({ step_id: s.id, kind: s.kind, ref_id: s.ref_id, level: s.level, levels: all.length, employee: e && e.name, employee_id: r.employee_id, record: r,
+      out.push({ step_id: s.id, kind: s.kind, ref_id: s.ref_id, level: s.level, levels: all.length, employee: e && e.name, employee_no: e && e.employee_no, employee_id: r.employee_id, record: r,
         history: all.filter(x => x.status === 'approved').map(x => ({ level: x.level, by: x.decided_by, at: x.decided_at, note: x.note })),
         balance: s.kind === 'leave' && e ? ctx.hrBalance(e) : null });
     }
@@ -184,7 +184,7 @@ module.exports = ctx => {
   // ======================= labour-law checks =======================
   function compliance(month) {
     const first = `${month}-01`, last = `${month}-${String(C.daysInMonth(month)).padStart(2, '0')}`, issues = [];
-    const add = (e, date, rule, law, detail) => issues.push({ employee_id: e.id, employee: e.name, date, rule, law, detail });
+    const add = (e, date, rule, law, detail) => issues.push({ employee_id: e.id, employee_no: e.employee_no, employee: e.name, date, rule, law, detail });
     const active = db.prepare("SELECT * FROM employees WHERE status='active' ORDER BY name").all();
     const s = S();
     for (const e of active) {
