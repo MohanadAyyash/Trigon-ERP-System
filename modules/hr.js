@@ -135,7 +135,7 @@ module.exports = ctx => {
         if (!e) return send(res, 404, { error: 'employee record not found' }), true;
         if (m === 'GET' && !b) {
           return send(res, 200, {
-            employee: { id: e.id, name: e.name, designation: e.designation, nationality: e.nationality, join_date: e.join_date, person_code: e.person_code, phone: e.phone, email: e.email, eid_expiry: e.eid_expiry, visa_expiry: e.visa_expiry, passport_expiry: e.passport_expiry, card_expiry: e.card_expiry },
+            employee: { id: e.id, employee_no: e.employee_no, name: e.name, designation: e.designation, nationality: e.nationality, join_date: e.join_date, person_code: e.person_code, phone: e.phone, email: e.email, eid_expiry: e.eid_expiry, visa_expiry: e.visa_expiry, passport_expiry: e.passport_expiry, card_expiry: e.card_expiry },
             balance: balance(e),
             leaves: db.prepare('SELECT * FROM leave_requests WHERE employee_id=? ORDER BY id DESC').all(e.id),
             requests: db.prepare('SELECT * FROM hr_requests WHERE employee_id=? ORDER BY id DESC').all(e.id),
@@ -167,7 +167,7 @@ module.exports = ctx => {
         if (m === 'GET' && !b) {
           const date = url.searchParams.get('date'), month = url.searchParams.get('month');
           const rows = date ? db.prepare('SELECT * FROM attendance WHERE date=?').all(date) : db.prepare('SELECT * FROM attendance WHERE date>=? AND date<=? ORDER BY date').all(`${month}-01`, `${month}-31`);
-          return send(res, 200, { roster: db.prepare("SELECT id,name,designation,project_id FROM employees WHERE status='active' ORDER BY name").all(), rows, rest_day: getSettings().hr_rest_day || 'fri' }), true;
+          return send(res, 200, { roster: db.prepare("SELECT id,employee_no,name,designation,project_id FROM employees WHERE status='active' ORDER BY name").all(), rows, rest_day: getSettings().hr_rest_day || 'fri' }), true;
         }
         if (m === 'PUT' && !b) {
           const x = await readBody(req);
@@ -190,18 +190,18 @@ module.exports = ctx => {
           pending_leave: db.prepare("SELECT COUNT(*) n FROM leave_requests WHERE status='pending'").get().n, pending_requests: db.prepare("SELECT COUNT(*) n FROM hr_requests WHERE status='pending'").get().n,
           active_employees: db.prepare("SELECT COUNT(*) n FROM employees WHERE status='active'").get().n,
           on_leave_today: db.prepare("SELECT COUNT(*) n FROM leave_requests WHERE status='approved' AND start_date<=? AND end_date>=?").get(today(), today()).n,
-          expiring: db.prepare("SELECT name,eid_expiry,visa_expiry,passport_expiry,card_expiry FROM employees WHERE status='active' AND ((eid_expiry IS NOT NULL AND eid_expiry<?) OR (visa_expiry IS NOT NULL AND visa_expiry<?) OR (passport_expiry IS NOT NULL AND passport_expiry<?) OR (card_expiry IS NOT NULL AND card_expiry<?))").all(soon, soon, soon, soon),
+          expiring: db.prepare("SELECT employee_no,name,eid_expiry,visa_expiry,passport_expiry,card_expiry FROM employees WHERE status='active' AND ((eid_expiry IS NOT NULL AND eid_expiry<?) OR (visa_expiry IS NOT NULL AND visa_expiry<?) OR (passport_expiry IS NOT NULL AND passport_expiry<?) OR (card_expiry IS NOT NULL AND card_expiry<?))").all(soon, soon, soon, soon),
         }), true;
       }
-      if (b === 'balances' && m === 'GET') return send(res, 200, db.prepare("SELECT * FROM employees WHERE status='active' ORDER BY name").all().map(e => ({ employee_id: e.id, name: e.name, join_date: e.join_date, ...balance(e) }))), true;
+      if (b === 'balances' && m === 'GET') return send(res, 200, db.prepare("SELECT * FROM employees WHERE status='active' ORDER BY name").all().map(e => ({ employee_id: e.id, employee_no: e.employee_no, name: e.name, join_date: e.join_date, ...balance(e) }))), true;
       if (b === 'leave') {
-        if (m === 'GET') return send(res, 200, db.prepare('SELECT l.*, e.name FROM leave_requests l JOIN employees e ON e.id=l.employee_id ORDER BY (l.status=\'pending\') DESC, l.id DESC').all()), true;
+        if (m === 'GET') return send(res, 200, db.prepare('SELECT l.*, e.name, e.employee_no FROM leave_requests l JOIN employees e ON e.id=l.employee_id ORDER BY (l.status=\'pending\') DESC, l.id DESC').all()), true;
         if (m === 'POST' && !c) { const body = await readBody(req), id = newLeave(+body.employee_id, body); audit(req, 'create', 'leave_requests', id, 'by HR'); return send(res, 200, { id }), true; }
         if (m === 'PUT' && d === 'decide') { decide('leave_requests', +c, await readBody(req), me, req); return send(res, 200, { ok: 1 }), true; }
         if (m === 'DELETE') { db.prepare('DELETE FROM leave_requests WHERE id=?').run(+c); ctx.approvals.drop('leave', +c); audit(req, 'delete', 'leave_requests', +c); return send(res, 200, { ok: 1 }), true; }
       }
       if (b === 'requests') {
-        if (m === 'GET') return send(res, 200, db.prepare('SELECT r.*, e.name FROM hr_requests r JOIN employees e ON e.id=r.employee_id ORDER BY (r.status=\'pending\') DESC, r.id DESC').all()), true;
+        if (m === 'GET') return send(res, 200, db.prepare('SELECT r.*, e.name, e.employee_no FROM hr_requests r JOIN employees e ON e.id=r.employee_id ORDER BY (r.status=\'pending\') DESC, r.id DESC').all()), true;
         if (m === 'POST' && !c) { const body = await readBody(req), id = newRequest(+body.employee_id, body); audit(req, 'create', 'hr_requests', id, 'by HR'); return send(res, 200, { id }), true; }
         if (m === 'PUT' && d === 'decide') { decide('hr_requests', +c, await readBody(req), me, req); return send(res, 200, { ok: 1 }), true; }
         if (m === 'DELETE') { db.prepare('DELETE FROM hr_requests WHERE id=?').run(+c); ctx.approvals.drop('request', +c); return send(res, 200, { ok: 1 }), true; }
@@ -219,7 +219,7 @@ module.exports = ctx => {
           audit(req, 'issue', 'letters', l.id, `${l.number} ${x.type}`);
           return send(res, 200, l), true;
         }
-        if (m === 'GET') return send(res, 200, db.prepare('SELECT l.*, e.name FROM letters l JOIN employees e ON e.id=l.employee_id ORDER BY l.id DESC').all()), true;
+        if (m === 'GET') return send(res, 200, db.prepare('SELECT l.*, e.name, e.employee_no FROM letters l JOIN employees e ON e.id=l.employee_id ORDER BY l.id DESC').all()), true;
       }
       return false;
     },

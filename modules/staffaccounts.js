@@ -66,7 +66,7 @@ module.exports = ctx => {
     const receipts = db.prepare("SELECT id, name, mime, size, created FROM documents WHERE entity='expense_claim' AND entity_id=? ORDER BY id").all(c.id);
     const paid_on = c.payment_id ? db.prepare('SELECT date FROM payments WHERE id=?').get(c.payment_id)?.date || null : null;
     const before_handover = c.status === 'pending' && c.paid_from === 'custody' && ctx.custodyLowest ? !!ctx.custodyLowest(c.employee_id, { spend: { date: c.date, amount: total(c) } }).at : false;
-    return { ...c, total: total(c), employee_name: e ? e.name : '', project_name: pr ? pr.name : '', receipts, paid_on, before_handover };
+    return { ...c, total: total(c), employee_name: e ? e.name : '', employee_no: e ? e.employee_no : '', project_name: pr ? pr.name : '', receipts, paid_on, before_handover };
   };
   function checkClaim(x, employeeId) {
     if (!emp(employeeId)) bad('Select the employee');
@@ -195,7 +195,7 @@ module.exports = ctx => {
     const prov = has('eos_provisions') && !(has('eos_settlements') && db.prepare('SELECT 1 FROM eos_settlements WHERE employee_id=?').get(e.id))
       ? round(db.prepare('SELECT COALESCE(SUM(amount),0) s FROM eos_provisions WHERE employee_id=? AND month<=?').get(e.id, to.slice(0, 7)).s) : 0;
     const partner = has('partners') ? db.prepare('SELECT id, name FROM partners WHERE employee_id=?').get(e.id) : null;
-    return { employee: { id: e.id, name: e.name, designation: e.designation, status: e.status }, from, to, sections: sec, total: round(Object.values(sec).reduce((s, x) => s + x.closing, 0)),
+    return { employee: { id: e.id, employee_no: e.employee_no, name: e.name, designation: e.designation, status: e.status }, from, to, sections: sec, total: round(Object.values(sec).reduce((s, x) => s + x.closing, 0)),
       eos_provision: prov, partner: partner || null, pending_claims: db.prepare("SELECT COUNT(*) n, COALESCE(SUM(amount+vat_amount),0) t FROM expense_claims WHERE employee_id=? AND status='pending'").get(e.id) };
   }
   const claimsOwed = eid => balances(eid).claims;
@@ -243,7 +243,7 @@ module.exports = ctx => {
       <tr><td colspan="4"><b>${bi(S, 'Closing balance', 'الرصيد الختامي')}</b></td><td class="n"><b>${sign(x.closing)}</b></td></tr></tbody></table>`;
     };
     const body = `<h1 style="font-size:16pt;margin:0 0 2mm">${bi(S, 'Employee statement of account', 'كشف حساب موظف')}</h1>
-      <p><b>${esc(s.employee.name)}</b>${s.employee.designation ? ` · ${esc(s.employee.designation)}` : ''}<br>${s.from ? `${esc(s.from)} → ` : 'Up to '}${esc(s.to)} · AED</p>
+      <p><b>${esc(s.employee.name)}</b>${s.employee.employee_no ? ` · ${bi(S, 'Employee No.', 'الرقم الوظيفي')}: <b>${esc(s.employee.employee_no)}</b>` : ''}${s.employee.designation ? ` · ${esc(s.employee.designation)}` : ''}<br>${s.from ? `${esc(s.from)} → ` : 'Up to '}${esc(s.to)} · AED</p>
       ${Object.keys(s.sections).map(table).join('')}
       <table class="items" style="margin-top:6mm"><tbody>${Object.values(s.sections).map(x => `<tr><td>${bi(S, x.name, x.name_ar)}</td><td class="n">${sign(x.closing)}</td></tr>`).join('')}
       <tr><td><b>${bi(S, 'Net in the employee\'s favour', 'الصافي لصالح الموظف')}</b></td><td class="n"><b>${sign(s.total)}</b></td></tr></tbody></table>
@@ -271,7 +271,7 @@ module.exports = ctx => {
       // ---------- staff statements ----------
       if (a === 'staff_statements' && m === 'GET') {
         if (b) return send(res, 200, statement(+b, q('from'), q('to'))), true;
-        const rows = db.prepare("SELECT id, name, designation, status FROM employees ORDER BY CASE status WHEN 'active' THEN 0 ELSE 1 END, name").all().map(e => ({ ...e, balances: balances(e.id) }));
+        const rows = db.prepare("SELECT id, employee_no, name, designation, status FROM employees ORDER BY CASE status WHEN 'active' THEN 0 ELSE 1 END, name").all().map(e => ({ ...e, balances: balances(e.id) }));
         const totals = Object.fromEntries([...Object.keys(sections()), 'total'].map(k => [k, round(rows.reduce((s, r) => s + (r.balances[k] || 0), 0))]));
         return send(res, 200, { rows, totals, sections: Object.fromEntries(Object.entries(sections()).map(([k, v]) => [k, { account: v[0], name: v[1], name_ar: v[2] }])) }), true;
       }

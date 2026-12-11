@@ -299,6 +299,9 @@ window.varModal = guard(async (pid, id) => simpleModal({ title: tr('أمر تغ�
   { k: 'amount', ar: 'المبلغ (بدون ضريبة، سالب للتخفيض)', en: 'Amount (ex VAT, negative for omission)', type: 'number', def: 0 },
   { k: 'status', ar: 'الحالة', en: 'Status', type: 'select', options: [['pending', tr('قيد الاعتماد', 'Pending')], ['approved', tr(...STATUS.approved)], ['rejected', tr(...STATUS.rejected)]] }] }));
 window.progressInvoice = guard(async pid => { const r = await api('POST', `projects/${pid}/progress-invoice`); go('invoices'); setTimeout(() => openInvoice(r.id), 400); });
+// the employee number (T001) shown before an employee's name, everywhere; empOpt: the same in a drop-down list (plain text)
+window.empNo = no => no ? `<span class="muted" dir="ltr">${esc(no)}</span> ` : '';
+window.empOpt = e => `${e.employee_no ? e.employee_no + ' · ' : ''}${e.name || ''}`;
 const refOpts = (rows, label, blank = true) => [...(blank ? [['', '—']] : []), ...rows.map(r => [r.id, label(r)])];
 const confirmDel = () => confirm(tr('هل أنت متأكد من الحذف؟', 'Delete this record?'));
 
@@ -311,7 +314,7 @@ async function crud({ title, table, fields, cols, load, intro, extra, onModal, n
     <tbody>${data.map(r => `<tr class="click" data-id="${r.id}">${cols.map(c => `<td class="${c.n ? 'n' : ''}">${c.f ? c.f(r) : esc(r[c.k] ?? '')}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${cols.length}" class="muted">${tr('لا توجد بيانات', 'No records yet')}</td></tr>`}</tbody></table></div>`);
   const edit = async row => {
     const fs = await fields(row);
-    const m = modal(`<h2>${row ? tr('تعديل', 'Edit') : tr('إضافة', 'Add')} — ${title}</h2><div class="f2">${fs.map(f => field(f, row?.[f.k] ?? f.def)).join('')}</div>
+    const m = modal(`<h2>${row ? tr('تعديل', 'Edit') : tr('إضافة', 'Add')} — ${title}</h2>${table === 'employees' && row ? `<p><b>${esc(row.name)}</b> · ${tr('الرقم الوظيفي', 'Employee No.')}: <b dir="ltr">${esc(row.employee_no || '')}</b></p>` : ''}<div class="f2">${fs.map(f => field(f, row?.[f.k] ?? f.def)).join('')}</div>
       <div class="acts"><button class="btn" id="save">${tr('حفظ', 'Save')}</button><button class="btn sec" id="cancel">${tr('إلغاء', 'Cancel')}</button><span class="sp"></span>${row ? `<button class="btn bad" id="del">${tr('حذف', 'Delete')}</button>` : ''}</div>`);
     $('#cancel', m).onclick = closeModal; if (onModal) onModal(m, row);
     $('#save', m).onclick = guard(async () => {
@@ -775,7 +778,8 @@ PAGES.employees = async () => {
   const grat = {}; await Promise.all(rows.map(async e => grat[e.id] = (await api('GET', `employees/${e.id}/gratuity`)).amount));
   const c = await crud({ title: tr('الموظفون والعمال', 'Employees & labour'), table: 'employees', load: async () => rows, extra: xl('employees'), onModal: (m, row) => window.employeeExtras && employeeExtras(m, row),
     intro: `<p class="muted">${tr('أدخل بيانات كل موظف كما هي في عقد العمل وبطاقة العمل وحسابه البنكي — هذه البيانات مطلوبة لملف حماية الأجور (WPS). مكافأة نهاية الخدمة التقديرية حسب المرسوم بقانون اتحادي رقم ٣٣ لسنة ٢٠٢١.', 'Enter each employee exactly as on their contract, labour card and bank account — required for the WPS file. Estimated end-of-service gratuity per Federal Decree-Law 33/2021.')}</p>`,
-    fields: async () => [
+    fields: async row => [
+      ...(row && ME.role === 'admin' ? [{ k: 'employee_no', ar: 'الرقم الوظيفي (تصحيح من المسؤول فقط)', en: 'Employee No. (administrator correction only)' }] : []),
       { k: 'name', ar: 'الاسم (كما في جواز السفر)', en: 'Name (as per passport)', req: 1 }, { k: 'designation', ar: 'المهنة', en: 'Designation' },
       { k: 'person_code', ar: 'رقم بطاقة العمل / Person Code (١٤ رقم)', en: 'Labour card / Person code (14 digits)' }, { k: 'emirates_id', ar: 'رقم الهوية الإماراتية', en: 'Emirates ID' },
       { k: 'passport_no', ar: 'رقم الجواز', en: 'Passport no.' }, { k: 'nationality', ar: 'الجنسية', en: 'Nationality' },
@@ -792,9 +796,21 @@ PAGES.employees = async () => {
       { k: 'manager_user_id', ar: 'المدير المباشر (يعتمد الإجازات أولاً)', en: 'Line manager (approves leave first)', type: 'select', options: refOpts(managers, u => `${u.display_name || u.username} (${tr(...(ROLE[u.role] || [u.role, u.role]))})`) },
       { k: 'probation_end', ar: 'نهاية فترة التجربة (حتى ٦ أشهر)', en: 'Probation ends (max 6 months)', type: 'date' },
       { k: 'notes', ar: 'ملاحظات', en: 'Notes', type: 'textarea', full: 1 }],
-    cols: [{ ar: 'الاسم', en: 'Name', k: 'name' }, { ar: 'المهنة', en: 'Role', k: 'designation' }, { ar: 'الحالة', en: 'Status', f: r => tag(r.status) },
+    cols: [{ ar: 'الرقم الوظيفي', en: 'Employee No.', f: r => `<span dir="ltr">${esc(r.employee_no || '')}</span>` }, { ar: 'الاسم', en: 'Name', k: 'name' }, { ar: 'المهنة', en: 'Role', k: 'designation' }, { ar: 'الحالة', en: 'Status', f: r => tag(r.status) },
       { ar: 'تحميل التكلفة', en: 'Cost charged to', f: r => { const p = projects.find(x => x.id === r.project_id); return p ? esc(p.name) : `<span class="muted">${tr('عمومي', 'General')}</span>`; } }, { ar: 'الإجمالي الشهري', en: 'Monthly total', n: 1, f: r => money(r.basic + r.housing + (+r.transport || 0) + r.other_allowance) }, { ar: 'نهاية الخدمة (تقديري)', en: 'Gratuity (est.)', n: 1, f: r => money(grat[r.id]) },
       { ar: 'IBAN', en: 'IBAN', f: r => r.iban ? esc(r.iban) : `<span class="neg">${tr('ناقص', 'missing')}</span>` }] });
+  // search (number, name, designation) and sorting by number or name: on the rows already shown, nothing fetched again
+  const bar = $('#main .bar'), tbody = $('#main tbody'); if (!bar || !tbody) return c;
+  bar.insertAdjacentHTML('beforeend', `<input id="empq" type="search" style="width:200px" placeholder="${tr('بحث بالرقم أو الاسم', 'Search number or name')}">`);
+  const byId = Object.fromEntries(rows.map(r => [r.id, r])), trs = [...tbody.querySelectorAll('tr.click')];
+  $('#empq').oninput = e => { const t = e.target.value.trim().toLowerCase(); for (const x of trs) { const r = byId[+x.dataset.id]; x.style.display = !t || [r.employee_no, r.name, r.designation].some(v => String(v || '').toLowerCase().includes(t)) ? '' : 'none'; } };
+  const ths = $('#main thead tr').children, num = v => +(/^T(\d+)$/.exec(v || '') || [0, 0])[1];
+  let dir = {};
+  [[0, (a, b) => num(a.employee_no) - num(b.employee_no)], [1, (a, b) => String(a.name || '').localeCompare(String(b.name || ''))]].forEach(([i, cmp]) => {
+    ths[i].style.cursor = 'pointer'; ths[i].title = tr('ترتيب', 'Sort');
+    ths[i].onclick = () => { dir[i] = -(dir[i] || -1); trs.sort((x, y) => dir[i] * cmp(byId[+x.dataset.id], byId[+y.dataset.id])).forEach(x => tbody.appendChild(x)); };
+  });
+  return c;
 };
 
 // ---- payroll & WPS ----------------------------------------------------------------
@@ -808,7 +824,7 @@ PAGES.payroll = async () => {
     <p class="muted">${tr('الراتب اليومي = الراتب الإجمالي ÷ ٣٠. الأوفرتايم: أجر الساعة (الأساسي ÷ ٣٠ ÷ ٨) + ٢٥٪ نهاراً، +٥٠٪ ليلاً (١٠م–٤ص) أو في الراحة/الإجازات الرسمية. يجب دفع الأجور عبر نظام حماية الأجور في موعدها؛ التأخير أكثر من ١٥ يوماً يُعرّض المنشأة لإيقاف التصاريح والغرامات.', 'Daily wage = total wage ÷ 30. Overtime: hourly rate (basic ÷ 30 ÷ 8) + 25% by day, +50% at night (10pm–4am) or on rest days/public holidays. Wages must be paid through WPS on time; delays beyond 15 days risk permit freezes and fines.')}</p>
     ${issues.length ? `<div class="card"><h2 class="neg">${tr('بيانات ناقصة / تنبيهات', 'Missing data / warnings')}</h2>${issues.map(i => `<div style="color:${i.warn ? 'var(--warn)' : 'var(--bad)'}">• <b>${esc(i.who)}</b>: ${esc(i.msg)}</div>`).join('')}</div>` : ''}
     <div class="tw"><table><thead><tr><th>${tr('الموظف', 'Employee')}</th><th class="n">${tr('أيام العمل', 'Days')}</th><th class="n">${tr('أيام إجازة', 'Leave days')}</th><th class="n">${tr('ساعات إضافية عادية', 'OT hrs (+25%)')}</th><th class="n">${tr('ساعات ليلية/راحة', 'OT hrs (+50%)')}</th><th class="n">${tr('مكافآت', 'Bonus')}</th><th class="n">${tr('خصومات', 'Deductions')}</th><th class="n">${tr('الثابت', 'Fixed')}</th><th class="n">${tr('الصافي', 'Net')}</th></tr></thead><tbody>
-    ${rows.map(r => `<tr><td>${esc(r.name)}</td><td class="n">${num(r, 'days_worked')}</td><td class="n">${num(r, 'leave_days')}</td><td class="n">${num(r, 'ot_normal_hours')}</td><td class="n">${num(r, 'ot_special_hours')}</td><td class="n">${num(r, 'bonus')}</td><td class="n">${num(r, 'deductions')}</td><td class="n">${money(r.fixed)}</td><td class="n"><b>${money(r.net)}</b></td></tr>`).join('') || `<tr><td colspan="9" class="muted">${tr('لا يوجد كشف لهذا الشهر — اضغط "إنشاء كشف الشهر"', 'No payroll for this month — click "Generate month"')}</td></tr>`}
+    ${rows.map(r => `<tr><td>${empNo(r.employee_no)}${esc(r.name)}</td><td class="n">${num(r, 'days_worked')}</td><td class="n">${num(r, 'leave_days')}</td><td class="n">${num(r, 'ot_normal_hours')}</td><td class="n">${num(r, 'ot_special_hours')}</td><td class="n">${num(r, 'bonus')}</td><td class="n">${num(r, 'deductions')}</td><td class="n">${money(r.fixed)}</td><td class="n"><b>${money(r.net)}</b></td></tr>`).join('') || `<tr><td colspan="9" class="muted">${tr('لا يوجد كشف لهذا الشهر — اضغط "إنشاء كشف الشهر"', 'No payroll for this month — click "Generate month"')}</td></tr>`}
     </tbody>${rows.length ? `<tfoot><tr><td colspan="8"><b>${tr('الإجمالي', 'Total')}</b></td><td class="n"><b>${money(rows.reduce((s, r) => s + r.net, 0))}</b></td></tr></tfoot>` : ''}</table></div>
     <div class="bar" style="margin-top:14px">${rows.length && !final ? `<button class="btn" id="fin">${tr('اعتماد الكشف', 'Finalize payroll')}</button> <button class="btn sec" id="delpay">${tr('حذف الكشف', 'Delete payroll')}</button>` : ''}
     ${final ? `<a class="btn" href="/api/payroll/sif?month=${month}" style="text-decoration:none">${tr('تحميل ملف SIF للبنك', 'Download WPS SIF file')}</a>` : ''}
