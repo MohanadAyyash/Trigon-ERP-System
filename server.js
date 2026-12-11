@@ -42,6 +42,38 @@ CREATE TABLE IF NOT EXISTS audit_log(id INTEGER PRIMARY KEY, ts TEXT, user TEXT,
 const addCol = (t, c, d) => { if (!db.prepare(`PRAGMA table_info(${t})`).all().some(x => x.name === c)) db.exec(`ALTER TABLE ${t} ADD COLUMN ${c} ${d}`); };
 [['quotes','attention','TEXT'],['quotes','location','TEXT'],['quotes','plot_no','TEXT'],['quotes','noc_ref','TEXT'],['quotes','scope','TEXT'],['quotes','contract_basis','TEXT'],['quotes','payment_terms','TEXT'],['quotes','contract_role',"TEXT DEFAULT 'main'"],['quotes','materials','TEXT'],['quotes','cover_title','TEXT'],['quotes','cover_subtitle','TEXT'],['projects','contract_role','TEXT'],['users','totp_secret','TEXT'],['sessions','method','TEXT'],['users','totp_on','INTEGER DEFAULT 0'],['users','totp_last','INTEGER DEFAULT 0'],['users','display_name','TEXT'],['users','job_title','TEXT'],['users','mobile','TEXT'],['users','email','TEXT'],['users','employee_id','INTEGER'],['payments','reconciled','INTEGER DEFAULT 0'],['users','role',"TEXT DEFAULT 'admin'"],['projects','retention_pct','REAL DEFAULT 0'],['parties','bank_name','TEXT'],['parties','iban','TEXT'],['projects','emirate',"TEXT DEFAULT 'dubai'"],['invoices','kind',"TEXT DEFAULT 'invoice'"],['invoices','original_id','INTEGER'],['invoices','voided','INTEGER DEFAULT 0'],['invoices','void_reason','TEXT'],['payments','cheque_date','TEXT'],['payments','cheque_status',"TEXT DEFAULT 'cleared'"]].forEach(a => addCol(...a));
 
+// ---- employee number (Employee No.): "T" + a sequence of at least 3 digits (T001 … T999, T1000 …), fixed for life, never given
+// again. The sequence lives in its own counter row (never max(id) or a count). A trigger gives the number in the same statement —
+// so in the same transaction — as the INSERT of the employee, whatever the path; a value sent by a browser or the API is never
+// used (it is not an editable column). Only an administrator can correct it (PUT employees/:id with employee_no; audited).
+addCol('employees', 'employee_no', 'TEXT');
+db.exec(`CREATE TABLE IF NOT EXISTS employee_no_seq(id INTEGER PRIMARY KEY CHECK(id = 1), last INTEGER NOT NULL);
+CREATE TRIGGER IF NOT EXISTS employees_no_assign AFTER INSERT ON employees WHEN NEW.employee_no IS NULL BEGIN
+  INSERT OR IGNORE INTO employee_no_seq(id, last) VALUES(1, 0);
+  UPDATE employee_no_seq SET last = last + 1 WHERE id = 1;
+  UPDATE employees SET employee_no = 'T' || printf('%03d', (SELECT last FROM employee_no_seq WHERE id = 1)) WHERE id = NEW.id;
+END;
+CREATE TRIGGER IF NOT EXISTS employees_no_required BEFORE UPDATE OF employee_no ON employees WHEN NEW.employee_no IS NULL OR trim(NEW.employee_no) = '' BEGIN
+  SELECT RAISE(ABORT, 'The employee number cannot be empty');
+END;`);
+const empNoSeq = v => { const m = /^T(\d+)$/.exec(String(v || '')); return m ? parseInt(m[1], 10) : 0; };
+// existing employees without a number (first start after the update): numbered in id order, once. Running it again changes nothing.
+function numberEmployees() {
+  db.exec('BEGIN');
+  try {
+    const highest = db.prepare('SELECT employee_no FROM employees WHERE employee_no IS NOT NULL').all().reduce((m, r) => Math.max(m, empNoSeq(r.employee_no)), 0);
+    db.prepare('INSERT OR IGNORE INTO employee_no_seq(id, last) VALUES(1, ?)').run(highest);
+    db.prepare('UPDATE employee_no_seq SET last = MAX(last, ?) WHERE id = 1').run(highest);
+    for (const e of db.prepare('SELECT id FROM employees WHERE employee_no IS NULL ORDER BY id').all()) {
+      db.prepare('UPDATE employee_no_seq SET last = last + 1 WHERE id = 1').run();
+      db.prepare("UPDATE employees SET employee_no = 'T' || printf('%03d', (SELECT last FROM employee_no_seq WHERE id = 1)) WHERE id = ?").run(e.id);
+    }
+    db.exec('COMMIT');
+  } catch (e) { try { db.exec('ROLLBACK'); } catch { /* none open */ } throw e; }
+}
+numberEmployees();
+db.exec('CREATE UNIQUE INDEX IF NOT EXISTS employees_employee_no ON employees(employee_no)');
+
 const CONTRACT_ROLES = ['main', 'sub'];
 // Editable columns per table (whitelist) and numeric columns
 const bad = m => { const e = new Error(m); e.status = 400; throw e; };
@@ -445,7 +477,7 @@ const mailCfgFor = () => {
   if (!st.smtp_host || !st.smtp_from) bad('Email is not configured — set the SMTP details in Settings');
   return { host: st.smtp_host, port: st.smtp_port, secure: st.smtp_secure === '1', user: st.smtp_user, pass: st.smtp_pass, from: st.smtp_from, fromName: st.company_name };
 };
-const ctx = { createSession, internalSecret: crypto.randomBytes(24).toString('hex'), tx, postOnce, brandRef, vatReport: (...a) => vatReport(...a), db, send, bad, audit, readBody, getSettings, enrich, today, round, C, nextNumber, parseItems, TABLES, ROLES, can, DATA_DIR, inCash, countable, sessionUser, projectRows, payrollRows, applyPayroll, mailCfg: mailCfgFor, sendMail, validEmail, docHtml, toText, hooks: {} };
+const ctx = { numberEmployees, createSession, internalSecret: crypto.randomBytes(24).toString('hex'), tx, postOnce, brandRef, vatReport: (...a) => vatReport(...a), db, send, bad, audit, readBody, getSettings, enrich, today, round, C, nextNumber, parseItems, TABLES, ROLES, can, DATA_DIR, inCash, countable, sessionUser, projectRows, payrollRows, applyPayroll, mailCfg: mailCfgFor, sendMail, validEmail, docHtml, toText, hooks: {} };
 ctx.siteScope = me => siteScope(me);
 // Nobody approves a request of their own (expense claims, petty cash requests, leave, employee requests, spend approvals) — except the ONE
 // person named on the server: SELF_APPROVER_USERNAME in .env (e.g. the owner). A server setting, not an app setting, so no other
@@ -911,8 +943,23 @@ async function api(req, res, url) {
       return send(res, 200, { id: Number(r.lastInsertRowid) });
     }
     if (method === 'PUT' && id) {
-      let row = clean(a, await readBody(req));
+      const body = await readBody(req);
+      let row = clean(a, body);
       if (a === 'boq_items' && me.role === 'site_engineer') row = 'done_pct' in row ? { done_pct: row.done_pct } : {};
+      // the employee number: sent back unchanged by the forms (ignored); a different value is a correction, administrators only
+      let empNoChange = null;
+      if (a === 'employees' && body && 'employee_no' in body) {
+        const cur = db.prepare('SELECT employee_no FROM employees WHERE id=?').get(id); if (!cur) return send(res, 404, { error: 'not found' });
+        const v = String(body.employee_no ?? '').trim().toUpperCase();
+        if (v !== cur.employee_no) {
+          if (me.role !== 'admin') return send(res, 403, { error: 'Only an administrator can change the employee number' });
+          if (!/^T(\d{3}|[1-9]\d{3,})$/.test(v)) bad('The employee number must be T followed by at least 3 digits (for example T007)');
+          if (db.prepare('SELECT 1 FROM employees WHERE employee_no=? AND id!=?').get(v, id)) bad(`Employee number ${v} is already used by another employee`);
+          const last = db.prepare('SELECT last FROM employee_no_seq WHERE id=1').get()?.last || 0;
+          if (empNoSeq(v) <= last) bad(`Employee number ${v} was already given before and cannot be used again — choose a number above T${String(last).padStart(3, '0')}`);
+          empNoChange = { from: cur.employee_no, to: v, seq: empNoSeq(v) };
+        }
+      }
       const ks = Object.keys(row);
       spec.check?.(row);
       if (a === 'invoices') {
@@ -955,7 +1002,14 @@ async function api(req, res, url) {
         if (cur?.accepted_at) for (const k of ['items', 'vat_pct', 'client_id', 'number']) if (k in row && (k === 'items' ? JSON.stringify(JSON.parse(row.items || '[]')) !== JSON.stringify(parseItems(cur)) : String(row[k] ?? '') !== String(cur[k] ?? '') && +row[k] !== +cur[k])) bad('This quotation was accepted and signed by the client — its prices cannot be changed. Create a new quotation instead.');
       }
       audit(req, 'update', a, id, ks.join(','));
-      if (ks.length) db.prepare(`UPDATE ${a} SET ${ks.map(k => k + '=?').join(',')} WHERE id=?`).run(...Object.values(row), id);
+      tx(() => {
+        if (ks.length) db.prepare(`UPDATE ${a} SET ${ks.map(k => k + '=?').join(',')} WHERE id=?`).run(...Object.values(row), id);
+        if (empNoChange) {                                                   // the counter moves past it, so it is never generated again
+          db.prepare('UPDATE employees SET employee_no=? WHERE id=?').run(empNoChange.to, id);
+          db.prepare('UPDATE employee_no_seq SET last = MAX(last, ?) WHERE id = 1').run(empNoChange.seq);
+          audit(req, 'employee-no', 'employees', id, `employee number ${empNoChange.from} → ${empNoChange.to}`);
+        }
+      });
       return send(res, 200, { ok: 1 });
     }
     if (method === 'DELETE' && id) {

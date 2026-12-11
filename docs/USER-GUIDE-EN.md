@@ -1212,6 +1212,7 @@ Menu: **Employees**.
 6. Expiry dates: **Emirates ID expiry**, **Residence visa expiry**, **Passport expiry**, **Labour card expiry** — alerts appear before they expire.
 7. **Phone**, **Email**, **Emergency contact**, **Opening leave balance (days)**, **Notes**.
 8. **Save**. The list shows **Monthly total**, **Gratuity (est.)** and flags a missing IBAN.
+9. **Employee No.** The system gives each new employee a fixed number by itself when you save: **T** and a sequence (T001, T002 … T999, then T1000). You do not type it. It appears before the name in the list (you can search and sort by it), at the top of the employee's file, on payslips, statements, expense claims, petty cash, attendance, leave and the letters from the portal. A number is never given to anyone else, even after the employee leaves or the record is deleted. Only an administrator can correct it (in the employee's file); the change is kept in the audit log with the old and new number. The WPS salary file does not use it (it uses the Person code).
 
 <!--img-->
 
@@ -1541,7 +1542,7 @@ Menu: **HR dashboard** — active employees, leave and requests waiting, who is 
 
 ## 27. Employee portal (for staff)
 
-The employee signs in with the account HR created (18.2) and lands on **My portal**:
+The employee signs in with the account HR created (18.2) and lands on **My portal**, with their name and **Employee No.** at the top:
 1. **Clock in / Clock out** (attendance).
 2. **Annual leave balance (days)**, accrued to date, sick leave in the last 12 months, document expiry dates.
 3. **Request leave**: **Leave type**, **From**, **To**, **Reason** → **Save**.
