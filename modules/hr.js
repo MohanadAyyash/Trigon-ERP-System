@@ -1,6 +1,6 @@
 // HR: leave, requests, attendance, letters, payslips and the employee self-service portal.
 const { letterBody, payslipBody } = require('../lib/letters');
-const { CSP } = require('../lib/render');
+const { CSP, esc, bi } = require('../lib/render');
 const LEAVE_TYPES = ['annual', 'sick', 'unpaid', 'maternity', 'paternity', 'bereavement', 'other'];
 const REQ_TYPES = ['salary_certificate', 'employment_certificate', 'noc', 'salary_transfer', 'experience', 'advance', 'id_renewal', 'complaint', 'other'];
 const LETTER_TYPES = ['salary_certificate', 'employment_certificate', 'noc', 'salary_transfer', 'experience'];
@@ -88,6 +88,20 @@ module.exports = ctx => {
   ctx.renderers.payslips = id => {
     const row = db.prepare('SELECT * FROM payroll WHERE id=?').get(id); if (!row) { const e = new Error('not found'); e.status = 404; throw e; }
     return { title: `Payslip ${row.month}`, filename: `payslip-${row.month}`, body: payslipBody({ emp: emp(row.employee_id), row, S: getSettings(), loan: ctx.loanInfo ? ctx.loanInfo(row) : null }), stamp: false, signature: false };
+  };
+
+  // an approved leave, as a record for the employee's file (the HR library in SharePoint keeps a copy)
+  const LEAVE_LABEL = { annual: ['Annual leave', 'إجازة سنوية'], sick: ['Sick leave', 'إجازة مرضية'], unpaid: ['Unpaid leave', 'إجازة بدون راتب'], maternity: ['Maternity leave', 'إجازة أمومة'],
+    paternity: ['Parental leave', 'إجازة والدية'], bereavement: ['Bereavement leave', 'إجازة حداد'], other: ['Leave', 'إجازة'] };
+  ctx.renderers.leave_approval = id => {
+    const l = db.prepare("SELECT * FROM leave_requests WHERE id=? AND status='approved'").get(id); if (!l) { const e = new Error('not found'); e.status = 404; throw e; }
+    const e = emp(l.employee_id) || {}, S = getSettings(), [en, ar] = LEAVE_LABEL[l.type] || LEAVE_LABEL.other;
+    const row = (a, b, v) => `<tr><td>${bi(S, a, b)}</td><td><b>${esc(v)}</b></td></tr>`;
+    const body = `<h1 style="font-size:16pt;margin:0 0 4mm">${bi(S, 'Leave approval', 'موافقة على إجازة')}</h1>
+      <table class="items"><tbody>${row('Employee', 'الموظف', e.name || '')}${e.employee_no ? row('Employee No.', 'الرقم الوظيفي', e.employee_no) : ''}${e.designation ? row('Designation', 'المسمى الوظيفي', e.designation) : ''}
+      ${row('Leave type', 'نوع الإجازة', bi(S, en, ar))}${row('From', 'من', l.start_date)}${row('To', 'إلى', l.end_date)}${row('Days', 'الأيام', l.days)}
+      ${row('Approved by', 'وافق', l.decided_by || '')}${row('Approved on', 'تاريخ الموافقة', l.decided_at || '')}${l.decision_note ? row('Note', 'ملاحظة', l.decision_note) : ''}</tbody></table>`;
+    return { title: 'Leave approval', filename: `leave-${l.id}`, body, stamp: false, signature: false, date: l.decided_at || l.start_date };
   };
 
   // sick leave pay (Art. 31): per year of service 15 days full pay, 30 half, 45 unpaid; unpaid during probation → Map date → unpaid share of the day (0, 0.5, 1)
