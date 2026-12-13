@@ -117,10 +117,29 @@ PAGES.attendance = async () => {
   })));
 };
 
+// ---- the employee file's Microsoft 365 box: the copy in the HR library (saved / waiting / failed and why). The folder link comes from
+// the server only for members of the HR group; nothing here is ever sent to Teams, Outlook or To Do.
+async function hrSharePointBox(m, row) {
+  if (window.STANDALONE || !['admin', 'accountant', 'hr'].includes(ME.role)) return;
+  const st = await api('GET', `m365/hr/employee/${row.id}`).catch(() => null); if (!st || !st.enabled) return;
+  const box = document.createElement('div'); box.className = 'card'; const mod = m.querySelector('.modal'); mod.insertBefore(box, mod.querySelector('.acts'));
+  const f = st.folder, d = st.documents, when = t => t ? esc(String(t).slice(0, 16).replace('T', ' ')) : '';
+  const state = !st.configured ? `<span class="neg">${MK.bad}${tr('إعداد مكتبة الموارد البشرية غير مكتمل', 'The HR library is not fully set up')}</span>`
+    : f && f.status === 'failed' ? `<span class="neg">${MK.bad}${tr('تعذّر تجهيز المجلد', 'The folder could not be prepared')}: ${esc(f.error || '')}${f.next_attempt_at ? ` · ${tr('محاولة جديدة', 'next try')} ${when(f.next_attempt_at)}` : ''}</span>`
+    : d.failed ? `<span class="neg">${MK.bad}${tr('فشل حفظ', 'Not saved')}: ${d.failed}</span>`
+    : d.queued || !f || f.status !== 'ready' ? `<span class="muted">${MK.warn}${tr('بالانتظار — يُحفظ تلقائياً', 'Queued — saved automatically')}</span>`
+    : `<span class="ok">${MK.ok}${tr('محفوظ', 'Saved')}</span>`;
+  box.innerHTML = `<h2>Microsoft 365 · ${tr('ملف الموظف', 'Employee file')}</h2>
+    <p>${state}<br><span class="muted">${tr('المكتبة', 'Library')}: ${esc(st.library)} · ${tr('محفوظ', 'saved')} ${d.saved} · ${tr('بالانتظار', 'queued')} ${d.queued} · ${tr('فشل', 'failed')} ${d.failed}${d.last_saved ? ` · ${tr('آخر حفظ', 'last saved')} ${when(d.last_saved)}` : ''}</span></p>
+    ${st.failures.length ? `<table><tbody>${st.failures.map(x => `<tr><td>${esc(x.folder)}</td><td class="neg">${esc(x.error || '')}</td><td class="muted">${x.next_attempt_at ? `${tr('محاولة جديدة', 'next try')} ${when(x.next_attempt_at)}` : tr('متوقف — يحتاج تدخلاً', 'Stopped — needs attention')}</td></tr>`).join('')}</tbody></table>` : ''}
+    ${st.can_open && f && f.web_url ? `<a class="btn sec sm" href="${esc(f.web_url)}" target="_blank" rel="noopener noreferrer">${tr('فتح المجلد', 'Open folder')}</a>` : ''}`;
+}
+
 // ---- extras inside the employee edit modal: documents + portal login ----------------------------------
 window.employeeExtras = async (m, row) => {
   if (!row) return;
   if (window.docsPanel) await docsPanel(m, 'employee', row.id, ['admin', 'hr'].includes(ME.role));
+  await hrSharePointBox(m, row);
   if (!['admin', 'hr'].includes(ME.role)) return;
   const users = await api('GET', 'users').catch(() => []), acc = users.find(u => u.employee_id === row.id);
   const box = document.createElement('div'); box.className = 'card';

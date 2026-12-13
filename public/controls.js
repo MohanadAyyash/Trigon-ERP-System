@@ -183,13 +183,16 @@ window.m365IntegrationsCard = async el => {
   const st = await m365Ints(true); if (!st || window.STANDALONE || !el) return;
   const on = (b, t) => b ? `<span class="ok">${MK.ok}${t || tr('مفعّل', 'On')}</span>` : `<span class="muted">${tr('غير مفعّل', 'Off')}</span>`;
   const hl = h => h ? `<span class="muted">${h.ok_at ? `${tr('آخر نجاح', 'last OK')} ${esc(h.ok_at.slice(0, 16).replace('T', ' '))}` : ''}${h.fail_at ? ` · ${tr('آخر خطأ', 'last error')} ${esc(h.fail_at.slice(0, 16).replace('T', ' '))}: ${esc(h.error || '')}` : ''}</span>` : '';
-  const admin = ME.role === 'admin', sp = st.sharepoint, ol = st.outlook, tm = st.teams;
+  const admin = ME.role === 'admin', sp = st.sharepoint, ol = st.outlook, tm = st.teams, hr = st.hr || {};
   el.innerHTML = `<div class="card"><h2>${tr('تكامل Microsoft 365', 'Microsoft 365 integration')}</h2>
     ${sp.test_fault ? `<p class="neg"><b>${MK.warn}${tr('وضع اختبار: TRIGON_M365_FAULT=sharepoint — كل الحفظ في SharePoint يفشل عمداً', 'TEST MODE: TRIGON_M365_FAULT=sharepoint — every SharePoint upload fails on purpose')}</b></p>` : ''}
     <p><b>SharePoint</b>: ${sp.enabled ? (sp.configured ? on(true, tr('مضبوط', 'Configured')) : `<span class="neg">${MK.bad}${tr('ناقص', 'Incomplete')}${admin && sp.missing ? ': ' + esc(sp.missing.join(', ')) : ''}</span>`) : on(false)}
       ${admin && sp.configured ? `<br><span class="muted">${tr('الموقع', 'Site')}: ${esc(sp.site_name || '—')} · ${tr('المكتبة', 'Library')}: ${esc(sp.library_name || '—')} · ${tr('المجلد', 'Folder')}: ${esc(sp.root || '')} · ${tr('محفوظ', 'saved')} ${sp.documents?.uploaded || 0}, ${tr('فشل', 'failed')} ${sp.documents?.failed || 0}</span><br>${hl(sp.health)}` : ''}
       ${admin && sp.configured && sp.sync ? m365SyncLine(sp.sync) : ''}
       ${admin && sp.configured ? `<br><button class="btn sec sm" id="m365sptest">${tr('اختبار الاتصال', 'Test connection')}</button> <button class="btn sec sm" id="m365mig">${tr('خطة نقل المرفقات (بدون تنفيذ)', 'Attachment migration plan (dry run)')}</button>` : ''}</p>
+    ${admin ? `<p><b>${tr('مستندات الموظفين (SharePoint)', 'Employee documents (SharePoint)')}</b>: ${hr.enabled ? (hr.configured ? on(true, tr('مضبوط', 'Configured')) : `<span class="neg">${MK.bad}${tr('ناقص', 'Incomplete')}: ${esc((hr.missing || []).join(', '))}</span>`) : on(false)}
+      ${hr.enabled ? `<br><span class="muted">${tr('المكتبة', 'Library')}: ${esc(hr.library || '')} · ${tr('المجموعة', 'Group')}: ${esc(hr.group || '')} (${hr.members || 0} ${tr('عضو يرى زر فتح المجلد', 'member(s) see Open folder')}) · ${tr('مجلدات جاهزة', 'folders ready')} ${hr.folders?.ready || 0} · ${tr('محفوظ', 'saved')} ${hr.documents?.uploaded || 0}, ${tr('بالانتظار', 'queued')} ${hr.documents?.queued || 0}, ${tr('فشل', 'failed')} ${hr.documents?.failed || 0}${hr.since ? ` · ${tr('الحفظ التلقائي من', 'automatic from')} ${esc(hr.since)}` : ''}</span><br>${hl(hr.health)}` : ''}
+      ${hr.configured ? `<br><button class="btn sec sm" id="m365hrtest">${tr('اختبار مكتبة الموارد البشرية', 'Test HR library')}</button> <button class="btn sec sm" id="m365hrplan">${tr('خطة نقل مستندات الموظفين (بدون تنفيذ)', 'Employee documents migration plan (dry run)')}</button> <button class="btn sm" id="m365hrrun">${tr('تنفيذ النقل', 'Run the migration')}</button><div id="m365hrout"></div>` : ''}</p>` : ''}
     <p><b>Outlook</b>: ${on(ol.enabled)} ${ol.enabled ? (st.me.can_send_mail ? `· <span class="ok">${tr('يمكنك الإرسال من بريدك', 'You can send from your mailbox')}</span>` : st.me.linked ? `· <span class="neg">${tr('أعد ربط حساب Microsoft للسماح بالإرسال', 'Reconnect your Microsoft account to allow sending')}</span>` : `· <span class="muted">${tr('اربط حساب Microsoft أولاً', 'Connect your Microsoft account first')}</span>`) : ''}
       ${admin && ol.health ? `<br>${hl(ol.health)}` : ''}${ol.enabled && st.me.linked ? `<br><button class="btn sec sm" id="m365oltest">${tr('اختبار (لا يرسل بريداً)', 'Test (sends nothing)')}</button>` : ''}</p>
     <p><b>Teams</b>: ${tm.enabled ? (admin ? (tm.destination_ok ? on(true, esc(tm.destination_host || '')) : `<span class="neg">${MK.bad}${tr('عنوان القناة غير صالح', 'Invalid channel address')}</span>`) : on(true)) : on(false)}
@@ -200,6 +203,16 @@ window.m365IntegrationsCard = async el => {
   b('#m365retry', async () => { const r = await api('POST', 'm365/sync/retry', {}); toast(`${r.requeued} ${tr('مستند أُعيد إلى القائمة', 'document(s) queued again')}`); setTimeout(() => m365IntegrationsCard(el), 4000); });
   b('#m365sptest', async () => { const r = await api('POST', 'm365/sharepoint/test', {}); toast(`${r.site_name} / ${r.library_name}`); m365IntegrationsCard(el); });
   b('#m365mig', async () => { const r = await api('POST', 'm365/migrate', { execute: false }); alert(`${tr('خطة فقط — لم يُرفع شيء', 'Plan only — nothing was uploaded')}\n${tr('للرفع', 'To upload')}: ${r.planned}\n${tr('موجود مسبقاً', 'Already there')}: ${r.unchanged}\n${tr('متجاوز', 'Skipped')}: ${r.skipped.length}`); });
+  b('#m365hrtest', async () => { const r = await api('POST', 'm365/hr/test', {}); toast(r.library_name); m365IntegrationsCard(el); });
+  b('#m365hrplan', async () => {
+    const r = await api('POST', 'm365/hr/migrate', { execute: false });
+    $('#m365hrout', el).innerHTML = `<p class="muted">${tr('خطة فقط — لم يُرفع شيء', 'Plan only — nothing was uploaded')} · ${tr('للرفع', 'To upload')}: ${r.planned} · ${tr('موجود مسبقاً', 'Already there')}: ${r.unchanged}</p>
+      <div class="tw" style="max-height:300px;overflow:auto"><table><tbody>${r.items.map(x => `<tr><td>${esc(x.employee_no || '')}</td><td>${esc(x.target)}</td></tr>`).join('')}</tbody></table></div>`;
+  });
+  b('#m365hrrun', async () => {
+    if (!confirm(tr('رفع كل مستندات الموظفين الموجودة إلى مكتبة الموارد البشرية؟ (تدخل قائمة الحفظ التلقائي، ولا يُحذف شيء)', 'Upload all existing employee documents to the HR library? (They join the automatic saving queue; nothing is deleted)'))) return;
+    const r = await api('POST', 'm365/hr/migrate', { execute: true }); toast(`${r.queued} ${tr('مستند في قائمة الحفظ', 'document(s) queued')}`); setTimeout(() => m365IntegrationsCard(el), 4000);
+  });
   b('#m365oltest', async () => { const r = await api('POST', 'm365/outlook/test', {}); toast(`${r.mailbox || ''} ${r.can_send ? '' : '(' + tr('الإرسال غير مسموح بعد', 'sending not allowed yet') + ')'}`); });
   b('#m365tmtest', async () => { await api('POST', 'm365/teams/test', {}); toast(tr('أُرسل الإشعار التجريبي', 'Test notification sent')); m365IntegrationsCard(el); });
   b('#m365tmov', async () => { const r = await api('POST', 'm365/teams/overdue', {}); toast(`${r.count} ${tr('أمر شراء متأخر', 'overdue purchase orders')}`); });
