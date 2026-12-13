@@ -1,0 +1,32 @@
+{
+  "name": "trigon-erp-desktop",
+  "version": "1.0.0",
+  "description": "Trigon ERP for Windows: desktop window and installer for the ERP",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win nsis --publish never"
+  },
+  "devDependencies": {
+    "electron": "45.7.0",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "com.trigon.erp.desktop",
+    "productName": "Trigon ERP",
+    "directories": { "output": "dist" },
+    "files": ["main.js", "lib/**", "ui/**", "package.json"],
+    "extraResources": [{ "from": "../public/icon-512.png", "to": "icon.png" }],
+    "win": { "target": "nsis", "icon": "../public/icon-512.png" },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Trigon ERP",
+      "artifactName": "Trigon-ERP-Setup-${version}.${ext}"
+    }
+  }
+}

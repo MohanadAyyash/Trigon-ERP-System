@@ -1,0 +1,21 @@
+body { margin: 0; font: 15px/1.6 "Segoe UI", Tahoma, Arial, sans-serif; background: #f4f6f8; color: #1d2733; }
+main { max-width: 640px; margin: 32px auto; background: #fff; border-radius: 10px; padding: 24px 28px; box-shadow: 0 1px 4px rgba(0,0,0,.08); }
+h1 { margin: 0 0 16px; font-size: 22px; }
+.en { display: block; color: #5b6775; font-size: 13px; text-align: left; }
+.choice { display: flex; gap: 10px; align-items: flex-start; margin: 14px 0 6px; cursor: pointer; }
+.choice input { margin-top: 6px; }
+.sub { margin: 4px 30px 8px 0; }
+.check { display: block; margin: 18px 0 8px; }
+.check .en { display: inline; margin-inline-start: 6px; }
+.row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+input[readonly], #url { flex: 1; min-width: 260px; padding: 8px 10px; border: 1px solid #c4ccd5; border-radius: 6px; font: inherit; box-sizing: border-box; }
+#url { width: 100%; }
+button { padding: 8px 14px; border: 1px solid #c4ccd5; border-radius: 6px; background: #fff; font: inherit; cursor: pointer; }
+button.primary { background: #1f4e79; border-color: #1f4e79; color: #fff; }
+.msg { color: #a12622; font-weight: 600; }
+.msg.en { font-weight: 400; }
+.hint { color: #5b6775; font-size: 13px; margin-top: 14px; }
+pre { background: #f4f6f8; padding: 10px; border-radius: 6px; max-height: 200px; overflow: auto; font-size: 12px; white-space: pre-wrap; text-align: left; }
+#loading { text-align: center; padding: 30px 0; }
+.spin { width: 36px; height: 36px; margin: 0 auto 14px; border: 4px solid #d9e1e8; border-top-color: #1f4e79; border-radius: 50%; animation: s 1s linear infinite; }
+@keyframes s { to { transform: rotate(360deg); } }
