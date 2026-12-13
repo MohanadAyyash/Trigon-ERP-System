@@ -215,14 +215,17 @@ module.exports = ctx => {
         if (m === 'DELETE') { db.prepare('DELETE FROM leave_requests WHERE id=?').run(+c); ctx.approvals.drop('leave', +c); audit(req, 'delete', 'leave_requests', +c); return send(res, 200, { ok: 1 }), true; }
       }
       if (b === 'requests') {
-        if (m === 'GET') return send(res, 200, db.prepare('SELECT r.*, e.name, e.employee_no FROM hr_requests r JOIN employees e ON e.id=r.employee_id ORDER BY (r.status=\'pending\') DESC, r.id DESC').all()), true;
+        if (m === 'GET') return send(res, 200, ctx.restricted.filter(me, db.prepare('SELECT r.*, e.name, e.employee_no FROM hr_requests r JOIN employees e ON e.id=r.employee_id ORDER BY (r.status=\'pending\') DESC, r.id DESC').all())), true;   // advances carry amounts
         if (m === 'POST' && !c) { const body = await readBody(req), id = newRequest(+body.employee_id, body); audit(req, 'create', 'hr_requests', id, 'by HR'); return send(res, 200, { id }), true; }
         if (m === 'PUT' && d === 'decide') { decide('hr_requests', +c, await readBody(req), me, req); return send(res, 200, { ok: 1 }), true; }
         if (m === 'DELETE') { db.prepare('DELETE FROM hr_requests WHERE id=?').run(+c); ctx.approvals.drop('request', +c); return send(res, 200, { ok: 1 }), true; }
       }
       if (b === 'letters') {
         if (m === 'POST') {
-          const x = await readBody(req), l = newLetter(x.type, +x.employee_id, x, me.username);
+          const x = await readBody(req);
+          if (ctx.restricted.hide(me, +x.employee_id)) bad('Letters for this person are issued by the administrator');   // a salary certificate shows the salary
+          if (me.role === 'office_admin') delete x.request_id;              // issuing a letter would approve the employee's request: the administrator decides it
+          const l = newLetter(x.type, +x.employee_id, x, me.username);
           // issuing the letter answers the employee's letter request — never another kind of request (an advance keeps its own approval chain)
           const rq = x.request_id && db.prepare('SELECT * FROM hr_requests WHERE id=? AND employee_id=?').get(+x.request_id, +x.employee_id);
           if (rq && LETTER_TYPES.includes(rq.type)) {
@@ -233,7 +236,7 @@ module.exports = ctx => {
           audit(req, 'issue', 'letters', l.id, `${l.number} ${x.type}`);
           return send(res, 200, l), true;
         }
-        if (m === 'GET') return send(res, 200, db.prepare('SELECT l.*, e.name, e.employee_no FROM letters l JOIN employees e ON e.id=l.employee_id ORDER BY l.id DESC').all()), true;
+        if (m === 'GET') return send(res, 200, ctx.restricted.filter(me, db.prepare('SELECT l.*, e.name, e.employee_no FROM letters l JOIN employees e ON e.id=l.employee_id ORDER BY l.id DESC').all())), true;
       }
       return false;
     },

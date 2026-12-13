@@ -479,6 +479,7 @@ const mailCfgFor = () => {
 };
 const ctx = { numberEmployees, createSession, internalSecret: crypto.randomBytes(24).toString('hex'), tx, postOnce, brandRef, vatReport: (...a) => vatReport(...a), db, send, bad, audit, readBody, getSettings, enrich, today, round, C, nextNumber, parseItems, TABLES, ROLES, can, DATA_DIR, inCash, countable, sessionUser, projectRows, payrollRows, applyPayroll, mailCfg: mailCfgFor, sendMail, validEmail, docHtml, toText, hooks: {} };
 ctx.siteScope = me => siteScope(me);
+ctx.restricted = require('./lib/restricted')(ctx);                      // whose personal money the office administrator never sees
 // Nobody approves a request of their own (expense claims, petty cash requests, leave, employee requests, spend approvals) — except the ONE
 // person named on the server: SELF_APPROVER_USERNAME in .env (e.g. the owner). A server setting, not an app setting, so no other
 // administrator can name themselves. One username only (spaces / case ignored); a list, an unknown or a disabled user = nobody. It only
@@ -501,7 +502,7 @@ ctx.signature = user => {
   return { html: require('./lib/docs').signatureHtml({ S, user: prof, logoCid: logo ? 'brandlogo' : null }), inline: logo ? [{ cid: 'brandlogo', mime: 'image/png', content: logo }] : [] };
 };
 // (static requires so the same code can be bundled for the browser — see standalone/)
-const MODULES = [require('./modules/brand'), require('./modules/push'), require('./modules/documents'), require('./modules/print'), require('./modules/hr'), require('./modules/workforce'), require('./modules/payroll2'), require('./modules/contract'), require('./modules/claims'), require('./modules/ipc'), require('./modules/statements'), require('./modules/collab'), require('./modules/sales'), require('./modules/procurement'), require('./modules/scagreement'), require('./modules/assets'), require('./modules/accounting'), require('./modules/partners'), require('./modules/staffaccounts'), require('./modules/pettycustody'), require('./modules/zoho'), require('./modules/zohoacct'), require('./modules/controls'), require('./modules/treasury'), require('./modules/spend'), require('./modules/siteops'), require('./modules/health'), require('./modules/hired'), require('./modules/microsoft365'), require('./modules/authmode'), require('./modules/m365business'), require('./modules/m365todo'), require('./modules/copilot'), require('./modules/mcp')].map(f => f(ctx));
+const MODULES = [require('./modules/brand'), require('./modules/push'), require('./modules/documents'), require('./modules/print'), require('./modules/hr'), require('./modules/workforce'), require('./modules/payroll2'), require('./modules/contract'), require('./modules/claims'), require('./modules/ipc'), require('./modules/statements'), require('./modules/collab'), require('./modules/sales'), require('./modules/procurement'), require('./modules/scagreement'), require('./modules/assets'), require('./modules/accounting'), require('./modules/partners'), require('./modules/staffaccounts'), require('./modules/pettycustody'), require('./modules/zoho'), require('./modules/zohoacct'), require('./modules/controls'), require('./modules/treasury'), require('./modules/spend'), require('./modules/officedrafts'), require('./modules/siteops'), require('./modules/health'), require('./modules/hired'), require('./modules/microsoft365'), require('./modules/authmode'), require('./modules/m365business'), require('./modules/m365todo'), require('./modules/copilot'), require('./modules/mcp')].map(f => f(ctx));
 for (const m of MODULES) if (m.tables) Object.assign(TABLES, m.tables);
 
 async function api(req, res, url) {
@@ -550,7 +551,7 @@ async function api(req, res, url) {
   if (a === 'report-pdf' && b && method === 'GET' && ctx.servePdfToken) return void ctx.servePdfToken(res, b);   // the random link is the key (the phone's PDF viewer may not carry the login)
   const me = sessionUser(req);
   if (!me) return send(res, 401, { error: 'unauthorized' });
-  if (!can(me.role, method, a, b, c)) return send(res, 403, { error: 'your role does not allow this action' });
+  if (!can(me.role, method, a, b, c, parts[3])) return send(res, 403, { error: 'your role does not allow this action' });
   const scope = siteScope(me);
   if (scope && a !== 'me') { if (!await scopeCheck(scope, req, method, url, a, b)) return send(res, 403, { error: 'this project is not assigned to you' }); res._scope = scope; }   // own records (me/…) are limited to the user's own employee, not to the assigned projects
   if (ctx.periodGuard) await ctx.periodGuard(req, method, url, parts);          // closed accounting period
@@ -649,6 +650,7 @@ async function api(req, res, url) {
       if (body.employer_routing && !C.validRouting(body.employer_routing)) return send(res, 400, { error: 'Routing code must be 9 digits' });
       if (body.employer_iban && !C.validIban(body.employer_iban)) return send(res, 400, { error: 'Invalid UAE IBAN' });
       for (const k of SETTING_KEYS) if (k in body) ins.run(k, String(body[k] ?? '').trim());
+      if ('restricted_persons' in body) { ins.run('restricted_persons', ctx.restricted.normalize(body.restricted_persons)); audit(req, 'update', 'settings', 0, 'restricted persons'); }
       if (body.smtp_pass) ins.run('smtp_pass', String(body.smtp_pass));                // password only changes when a new one is typed
       if (body.graph_secret) ins.run('graph_secret', String(body.graph_secret).trim());     // same for the Microsoft 365 client secret
       if (body.smtp_from && !validEmail(body.smtp_from)) return send(res, 400, { error: 'SMTP "from" must be a valid email address' });
@@ -656,6 +658,7 @@ async function api(req, res, url) {
     }
     const st = getSettings(); st.smtp_pass_set = st.smtp_pass ? '1' : ''; delete st.smtp_pass; st.graph_secret_set = st.graph_secret ? '1' : ''; delete st.graph_secret;       // never send secrets back
     if (me.role === 'employee') return send(res, 200, { company_name: st.company_name, company_name_ar: st.company_name_ar, currency: st.currency });
+    delete st.restricted_persons; if (me.role === 'admin') st.restricted = ctx.restricted.settingView();   // the list: administrators only
     return send(res, 200, st);
   }
   if (a === 'profile') {
@@ -713,7 +716,9 @@ async function api(req, res, url) {
     return send(res, 200, data, { 'Content-Type': 'application/octet-stream', 'Content-Disposition': `attachment; filename="erp-backup-${today()}.db"` });
   }
 
-  if (a === 'compliance') return send(res, 200, compliance());
+  // office administrator: licences, renewals and operations follow-up only, not cash, cheques, guarantees, budgets or backups
+  const OA_ALERTS = /^(company_trn|mohre_id|employer_routing|license_|doc_|wps_late|customer_trn|hire_|service_|schedule_late|spend_pending)/;
+  if (a === 'compliance') return send(res, 200, me.role === 'office_admin' ? compliance().filter(x => OA_ALERTS.test(x.key)) : compliance());
   if (a === 'corporate-tax') return send(res, 200, corporateTaxReport(url.searchParams.get('from'), url.searchParams.get('to')));
   if (a === 'audit') return send(res, 200, db.prepare('SELECT * FROM audit_log ORDER BY id DESC LIMIT 300').all());
 
@@ -755,12 +760,13 @@ async function api(req, res, url) {
   // ---- employees / payroll / WPS ----
   if (a === 'employees' && c === 'gratuity') {
     const e = db.prepare('SELECT * FROM employees WHERE id=?').get(+b);
-    if (!e) return send(res, 404, { error: 'not found' });
+    if (!e || ctx.restricted.hide(me, e.id)) return send(res, 404, { error: 'not found' });
     const end = url.searchParams.get('end') || today();
     return send(res, 200, C.gratuity(e, end, ctx.unpaidDays ? ctx.unpaidDays(e, end) : 0));
   }
   if (a === 'payroll') {
     const month = url.searchParams.get('month') || '';
+    const R = ctx.restricted, hidden = id => R.hide(me, id);                         // office administrator: never a restricted person's line
     if (b === 'generate' && method === 'POST') {
       const { month: m } = await readBody(req);
       if (!monthOk(m)) return send(res, 400, { error: 'month must be YYYY-MM' });
@@ -768,6 +774,7 @@ async function api(req, res, url) {
       let n = 0;
       for (const e of db.prepare("SELECT * FROM employees WHERE (join_date IS NULL OR join_date<=?) AND (end_date IS NULL OR end_date>=?) AND (status='active' OR (end_date IS NOT NULL AND end_date>=?))").all(last, first, first)) {
         if (ctx.salaryInSettlement && ctx.salaryInSettlement(e.id, m)) continue;   // the last month was paid in the final settlement
+        if (hidden(e.id)) continue;                                                   // a restricted person's line: prepared by the administrator
         if (db.prepare('SELECT 1 FROM payroll WHERE month=? AND employee_id=?').get(m, e.id)) continue;
         const days = payrollBaseDays(e, m);
         const r = db.prepare('INSERT INTO payroll(month,employee_id,project_id,days_worked) VALUES(?,?,?,?)').run(m, e.id, e.project_id, days);
@@ -783,7 +790,7 @@ async function api(req, res, url) {
       const { month: m } = await readBody(req);
       if (!monthOk(m)) return send(res, 400, { error: 'month must be YYYY-MM' });
       let n = 0;
-      for (const row of db.prepare("SELECT * FROM payroll WHERE month=? AND status!='final'").all(m)) {
+      for (const row of R.filter(me, db.prepare("SELECT * FROM payroll WHERE month=? AND status!='final'").all(m))) {
         const e = db.prepare('SELECT * FROM employees WHERE id=?').get(row.employee_id); if (!e) continue;
         const inp = ctx.hooks.payrollInputs ? ctx.hooks.payrollInputs(e, m, payrollBaseDays(e, m)) : { days_worked: payrollBaseDays(e, m) };
         applyPayroll(row.id, inp); if (ctx.syncLoanDeduction) ctx.syncLoanDeduction(row.id); n++;
@@ -809,7 +816,7 @@ async function api(req, res, url) {
       audit(req, 'paid', 'payroll', 0, `${m} on ${date || today()}`);
       return send(res, 200, { ok: 1 });
     }
-    if (b === 'check') return send(res, 200, C.payrollIssues(getSettings(), payrollRows(month)));
+    if (b === 'check') return send(res, 200, C.payrollIssues(getSettings(), R.filter(me, payrollRows(month))));
     if (b === 'sif') {
       const rows = payrollRows(month);
       if (!rows.length || rows.some(r => r.status !== 'final')) return send(res, 400, { error: 'finalize the payroll for this month first' });
@@ -819,10 +826,10 @@ async function api(req, res, url) {
       audit(req, 'sif', 'payroll', 0, `${month} ${sif.file} total ${sif.total}`);
       return send(res, 200, sif.content, { 'Content-Type': 'text/plain; charset=utf-8', 'Content-Disposition': `attachment; filename="${sif.file}"` });
     }
-    if (!b && method === 'GET') return send(res, 200, payrollRows(month));
+    if (!b && method === 'GET') return send(res, 200, R.filter(me, payrollRows(month)));   // totals are added up by the screen from these rows only
     if (b && method === 'PUT') {
       const row = db.prepare('SELECT * FROM payroll WHERE id=?').get(+b);
-      if (!row) return send(res, 404, { error: 'not found' });
+      if (!row || hidden(row.employee_id)) return send(res, 404, { error: 'not found' });
       if (row.status === 'final') return send(res, 409, { error: 'payroll is finalized' });
       const inp = await readBody(req), LIM = { days_worked: 30, leave_days: 31, ot_normal_hours: 400, ot_special_hours: 400, bonus: 1e9, deductions: 1e9 };
       for (const k in LIM) if (k in inp && !(Number.isFinite(+inp[k]) && +inp[k] >= 0 && +inp[k] <= LIM[k])) return send(res, 400, { error: `${k.replace(/_/g, ' ')} must be between 0 and ${LIM[k]}` });
@@ -913,20 +920,24 @@ async function api(req, res, url) {
       const e = enrich();
       // "site roles never see money": contract terms and BOQ rates are dropped for roles outside MONEY
       const HIDE = { projects: ['contract_value', 'retention_pct', 'advance_pct', 'advance_recovery_pct', 'budget'], boq_items: ['rate', 'cost_rate'], variations: ['amount', 'cost'] }[a];
-      const strip = x => { if (!x || !HIDE || ACLX.MONEY.includes(me.role)) return x; const o = { ...x }; for (const k of HIDE) delete o[k]; return o; };
-      const out = rows => send(res, 200, id ? strip(rows.find(x => x.id === id)) || null : rows.map(strip));
+      const strip0 = x => { if (!x || !HIDE || ACLX.MONEY.includes(me.role)) return x; const o = { ...x }; for (const k of HIDE) delete o[k]; return o; };
+      // office administrator: a restricted person's pay / bank fields, and rows of employees' money, are not hers to see (lib/restricted.js)
+      const R = ctx.restricted, empKey = R.applies(me) && TABLES[a] && TABLES[a].cols.includes('employee_id') ? 'employee_id' : null;
+      const strip = x => a === 'employees' ? R.employee(me, strip0(x)) : empKey && x && R.hide(me, x[empKey]) ? null : strip0(x);
+      const out = rows => send(res, 200, id ? strip(rows.find(x => x.id === id)) || null : rows.map(strip).filter(Boolean));
       if (['boq_items','variations','site_reports'].includes(a)) { const pid = url.searchParams.get('project_id'); return out(pid ? db.prepare(`SELECT * FROM ${a} WHERE project_id=? ORDER BY ${a === 'site_reports' ? 'date DESC,' : ''} id`).all(+pid) : all(a)); }
       if (a === 'quotes') {                                                   // the acceptance link lets its holder sign for the client: only for those who can send quotations; the signature image only on the single record
         const mayShare = can(me.role, 'PUT', 'quotes');
         return send(res, 200, id ? (q => q ? { ...q, share_token: mayShare ? q.share_token : undefined } : null)(e.quotes.find(x => x.id === id)) : e.quotes.map(({ signature, share_token, ...q }) => ({ ...q, signed: !!signature, shared: !!share_token })));
       }
-      if (e[a] && Array.isArray(e[a]) ) return send(res, 200, id ? e[a].find(x => x.id === id) || null : e[a]);
+      if (e[a] && Array.isArray(e[a]) ) return R.applies(me) ? out(e[a]) : send(res, 200, id ? e[a].find(x => x.id === id) || null : e[a]);
       if (!id) return out(all(a));
       return send(res, 200, strip(db.prepare(`SELECT * FROM ${a} WHERE id=?`).get(id)));
     }
     const guardInvoice = () => { const st = getSettings(); if (a === 'invoices' && st.vat_registered !== '0' && !C.validTrn(st.trn)) bad('Enter your company TRN (15 digits) in Settings before issuing tax invoices'); };
     if (method === 'POST') {
       const row = clean(a, await readBody(req));
+      if (a === 'employees' && me.role === 'office_admin') for (const k of ctx.restricted.MONEY_COLS) delete row[k];   // pay and bank details: the administrator / HR set them
       // a new quotation without a contract role takes its project's (same project name), else Main Contractor
       if (a === 'quotes' && (row.contract_role == null || row.contract_role === '')) row.contract_role = (row.project_name && db.prepare("SELECT contract_role FROM projects WHERE lower(trim(name))=lower(trim(?)) AND contract_role IN ('main','sub') ORDER BY id DESC").get(row.project_name)?.contract_role) || 'main';
       guardInvoice(); spec.check?.(row);
@@ -945,6 +956,7 @@ async function api(req, res, url) {
     if (method === 'PUT' && id) {
       const body = await readBody(req);
       let row = clean(a, body);
+      if (a === 'employees' && me.role === 'office_admin') for (const k of ctx.restricted.MONEY_COLS) delete row[k];
       if (a === 'boq_items' && me.role === 'site_engineer') row = 'done_pct' in row ? { done_pct: row.done_pct } : {};
       // the employee number: sent back unchanged by the forms (ignored); a different value is a correction, administrators only
       let empNoChange = null;

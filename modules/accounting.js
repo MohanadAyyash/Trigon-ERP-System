@@ -246,7 +246,14 @@ module.exports = ctx => {
           stock: () => [['Code', 'Item', 'Unit', 'Min qty'], ...db.prepare('SELECT * FROM stock_items').all().map(x => [x.code, x.name, x.unit, x.min_qty])],
         };
         if (!T[b]) return send(res, 404, { error: 'unknown export' }), true;
-        const body = csv(T[b]());
+        let rows = T[b]();
+        if (ctx.restricted && ctx.restricted.applies(me)) {                // office administrator: only these lists, without a restricted person's money
+          if (!['invoices', 'parties', 'employees', 'payroll', 'stock'].includes(b)) return send(res, 403, { error: 'your role does not allow this export' }), true;
+          const hid = new Set(db.prepare('SELECT id, employee_no FROM employees').all().filter(x => ctx.restricted.hide(me, x.id)).map(x => x.employee_no));
+          if (b === 'payroll') rows = rows.filter((r, i) => i === 0 || !hid.has(r[1]));
+          if (b === 'employees') rows = rows.map((r, i) => i === 0 || !hid.has(r[0]) ? r : r.map((v, j) => ['Basic', 'Housing', 'Other'].includes(rows[0][j]) ? '' : v));
+        }
+        const body = csv(rows);
         res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="${b}-${today()}.csv"` });
         return res.end(body), true;
       }

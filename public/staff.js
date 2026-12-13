@@ -21,18 +21,18 @@ function staffStatementHtml(s) {
 }
 
 // a claim form (my own, or entered by the accounts for an employee)
-async function claimForm({ forEmployee, after, custody }) {
-  const [projects, emps, mine] = await Promise.all([api('GET', 'projects').catch(() => []), forEmployee ? api('GET', 'employees').catch(() => []) : Promise.resolve([]), forEmployee ? Promise.resolve(null) : api('GET', 'me/petty').catch(() => null)]);
+async function claimForm({ forEmployee, after, custody, only }) {   // only: the custodians the office administrator enters petty cash expenses for
+  const [projects, emps, mine] = await Promise.all([api('GET', 'projects').catch(() => []), only ? Promise.resolve(only) : forEmployee ? api('GET', 'employees').catch(() => []) : Promise.resolve([]), forEmployee ? Promise.resolve(null) : api('GET', 'me/petty').catch(() => null)]);
   const avail = mine ? mine.available : null;
   const m = modal(`<h2>${tr('مطالبة مصروف دفعته من مالك', 'Claim an expense you paid from your own money')}</h2>
     <p class="muted">${tr('أرفق صورة الإيصال أو الفاتورة. بعد الموافقة يُسجَّل المصروف على المشروع ويصبح المبلغ مستحقاً لك حتى يُصرف.', 'Attach a photo of the receipt or invoice. Once approved, the expense is booked on the project and the amount is owed to you until it is paid.')}</p>
-    <div class="f2">${forEmployee ? field({ k: 'employee_id', ar: 'الموظف', en: 'Employee', type: 'select', options: emps.filter(e => e.status === 'active').map(e => [e.id, empOpt(e)]) }, '') : ''}
+    <div class="f2">${forEmployee ? field({ k: 'employee_id', ar: 'الموظف', en: 'Employee', type: 'select', options: emps.filter(e => only || e.status === 'active').map(e => [e.id, empOpt(e)]) }, '') : ''}
     ${field({ k: 'date', ar: 'تاريخ الدفع', en: 'Date paid', type: 'date' }, today())}${field({ k: 'description', ar: 'ماذا دفعت؟', en: 'What was paid for?', req: 1 }, '')}
     ${field({ k: 'amount', ar: 'المبلغ (بدون ضريبة)', en: 'Amount (ex VAT)', type: 'number', req: 1 }, '')}${field({ k: 'vat_amount', ar: 'ضريبة القيمة المضافة (إن وجدت في الفاتورة)', en: 'VAT (if on the invoice)', type: 'number' }, 0)}
     ${field({ k: 'category', ar: 'البند', en: 'Category', type: 'select', options: CL_CATS() }, 'other')}
     ${field({ k: 'project_id', ar: 'المشروع', en: 'Project', type: 'select', options: refOpts(projects, p => `${p.code || ''} ${p.name}`) }, '')}
     ${field({ k: 'reference', ar: 'رقم الإيصال / الفاتورة', en: 'Receipt / invoice no.' }, '')}
-    ${field({ k: 'paid_from', ar: 'دُفع من', en: 'Paid from', type: 'select', options: [['own', tr('مالي الخاص (أستردّه)', 'My own money (to be paid back)')], ['custody', tr('العهدة النقدية التي بحوزتي', 'The petty cash I hold') + (avail != null ? ` — ${money(avail)}` : '')]] }, custody ? 'custody' : 'own')}
+    ${only ? field({ k: 'paid_from', type: 'hidden' }, 'custody') : field({ k: 'paid_from', ar: 'دُفع من', en: 'Paid from', type: 'select', options: [['own', tr('مالي الخاص (أستردّه)', 'My own money (to be paid back)')], ['custody', tr('العهدة النقدية التي بحوزتي', 'The petty cash I hold') + (avail != null ? ` — ${money(avail)}` : '')]] }, custody ? 'custody' : 'own')}
     <div class="f"><label>${tr('الإيصال', 'Receipt')}</label><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><button type="button" class="btn sec" id="scanrc">${ico('camera')} ${tr('مسح بالكاميرا', 'Scan with the camera')}</button>
       <input type="file" name="receipt" accept="image/*,application/pdf" style="width:auto"></div><span class="muted" id="scaninfo"></span></div></div>
     <div class="acts"><button class="btn" id="save">${tr('إرسال للموافقة', 'Send for approval')}</button><button class="btn sec" id="cancel">${tr('إلغاء', 'Cancel')}</button></div>`, true);
@@ -89,7 +89,7 @@ PAGES.claims = async () => {
   const [d, preqs] = await Promise.all([api('GET', `expense_claims${st ? '?status=' + st : ''}`), api('GET', 'petty_requests?status=pending').catch(() => [])]);
   main(`<div class="bar"><h1>${tr('مطالبات مصاريف الموظفين', 'Employee expense claims')}</h1><span class="sp"></span>
     <select id="st" style="width:auto">${[['pending', ...CL_ST.pending], ['approved', ...CL_ST.approved], ['rejected', ...CL_ST.rejected], ['', 'الكل', 'All']].map(([k, a, e]) => `<option value="${k}" ${k === st ? 'selected' : ''}>${tr(a, e)}</option>`).join('')}</select>
-    <button class="btn" id="nc">+ ${tr('مطالبة لموظف', 'Claim for an employee')}</button>${fin ? `<button class="btn" id="rb">${tr('صرف للموظف', 'Reimburse an employee')}</button>` : ''}${ME.role === 'admin' ? `<button class="btn sec" id="lim">${tr('حد موافقة المحاسب', 'Accountant\'s limit')}</button>` : ''}</div>
+    ${ME.role === 'office_admin' ? `<button class="btn" onclick="go('petty')">+ ${tr('مصروف من العهدة', 'Expense from petty cash')}</button>` : `<button class="btn" id="nc">+ ${tr('مطالبة لموظف', 'Claim for an employee')}</button>`}${fin ? `<button class="btn" id="rb">${tr('صرف للموظف', 'Reimburse an employee')}</button>` : ''}${ME.role === 'admin' ? `<button class="btn sec" id="lim">${tr('حد موافقة المحاسب', 'Accountant\'s limit')}</button>` : ''}</div>
   <p class="muted">${tr('المدير والمسؤول يوافقان على أي مبلغ؛ المحاسب حتى', 'The manager and the administrator approve any amount; the accountant up to')} <b>${d.accountant_limit ? money(d.accountant_limit) : tr('(لم يُحدَّد)', '(not set)')}</b>. ${tr('لا أحد يوافق على مطالبته.', 'Nobody approves their own claim.')}</p>
   <div class="tw"><table><thead><tr><th>${tr('التاريخ', 'Date')}</th><th>${tr('الموظف', 'Employee')}</th><th>${tr('البيان', 'Description')}</th><th class="n">${tr('المبلغ', 'Amount')}</th><th>${tr('الإيصال', 'Receipt')}</th><th>${tr('الحالة', 'Status')}</th><th></th></tr></thead><tbody>
   ${d.rows.map(c => `<tr><td>${esc(c.date)}</td><td>${empNo(c.employee_no)}${esc(c.employee_name)}</td><td>${esc(c.description)}${c.project_name ? ` <span class="muted">· ${esc(c.project_name)}</span>` : ''}${c.reference ? ` <span class="muted">· ${esc(c.reference)}</span>` : ''}${c.paid_from === 'custody' ? ` <span class="pill">${tr('من العهدة', 'from petty cash')}</span>` : ''}${c.before_handover ? `<br><span class="neg">${MK.warn}${tr('تاريخ الإيصال قبل استلام العهدة', 'Receipt dated before the petty cash was handed over')}</span>` : ''}${c.paid_on && c.paid_on !== c.date ? `<br><span class="muted">${tr('صُرف من العهدة بتاريخ', 'Paid from the petty cash on')} ${esc(c.paid_on)}</span>` : ''}${c.decision_note ? `<br><span class="muted">${esc(c.decided_by || '')}: ${esc(c.decision_note)}</span>` : ''}</td>
@@ -102,7 +102,7 @@ PAGES.claims = async () => {
   document.querySelectorAll('[data-pok]').forEach(b => b.onclick = guard(async () => { await api('POST', `petty_requests/${b.dataset.pok}/decide`, { status: 'approved' }); toast(tr('تمت الموافقة — يسلّمها المحاسب من صفحة العهدة', 'Approved — the accountant hands it over from Petty cash')); render(); }));
   document.querySelectorAll('[data-pno]').forEach(b => b.onclick = guard(async () => { const note = prompt(tr('سبب الرفض:', 'Reason for the rejection:')); if (!note) return; await api('POST', `petty_requests/${b.dataset.pno}/decide`, { status: 'rejected', note }); render(); }));
   $('#st').onchange = e => { sessionStorage.clSt = e.target.value; render(); };
-  $('#nc').onclick = () => claimForm({ forEmployee: true, after: render });
+  if ($('#nc')) $('#nc').onclick = () => claimForm({ forEmployee: true, after: render });
   document.querySelectorAll('[data-ok]').forEach(b => b.onclick = guard(async () => {
     const go = settle_later => api('POST', `expense_claims/${b.dataset.ok}/decide`, { status: 'approved', note: '', settle_later });
     try { await go(false); } catch (x) {
@@ -155,9 +155,21 @@ PAGES.staffaccounts = async id => {
 };
 
 // ---------------- petty cash per employee (added under the existing Petty cash page) ----------------
+// office administrator: the custody she works with — hers and the administrator's. She enters what was spent from it; the
+// administrator approves (expense claims "paid from petty cash"). Anything the administrator pays personally is recorded this way, from the administrator's
+// custody, never as a reimbursement owed to the administrator.
+async function officeAdminPetty() {
+  const d = await api('GET', 'petty_custody');
+  main(`<div class="bar"><h1>${tr('العهدة النقدية', 'Petty cash')}</h1></div>
+    <p class="muted">${tr('أدخل مصروفات العهدة مع الإيصال؛ تبقى بانتظار موافقة مدير النظام. ما يدفعه مدير النظام بنفسه يُسجَّل من عهدته، لا كمبلغ مستحق له.', 'Enter what was spent from the petty cash with its receipt; it waits for the administrator\'s approval. What the administrator pays personally is recorded from the administrator\'s petty cash custody, not as an amount owed to the administrator.')}</p>
+    <div class="tw"><table><thead><tr><th>${tr('الموظف', 'Employee')}</th><th class="n">${tr('بحوزته', 'Holds')}</th><th class="n">${tr('مصاريف بانتظار الموافقة', 'Expenses waiting')}</th><th></th></tr></thead><tbody>
+    ${d.custodians.map(c => `<tr><td>${empNo(c.employee_no)}${esc(c.name)}</td><td class="n">${money(c.held)}</td><td class="n">${c.pending ? money(c.pending) : '—'}</td><td><button class="btn sm" data-ex="${c.id}">+ ${tr('مصروف من العهدة', 'Expense from petty cash')}</button></td></tr>`).join('') || `<tr><td colspan="4" class="muted">${tr('لا توجد عهدة مسلَّمة بعد', 'No petty cash handed over yet')}</td></tr>`}</tbody></table></div>`);
+  document.querySelectorAll('[data-ex]').forEach(b => b.onclick = guard(() => claimForm({ forEmployee: true, custody: true, only: d.custodians.filter(c => +c.id === +b.dataset.ex).map(c => ({ id: c.id, name: c.name, employee_no: c.employee_no })), after: render })));
+}
 {
   const officePetty = PAGES.petty;
   PAGES.petty = async () => {
+    if (ME.role === 'office_admin') return officeAdminPetty();           // her own and the administrator's custody only; not the office float
     await officePetty();
     const [d, banks] = await Promise.all([api('GET', 'petty_custody'), api('GET', 'bank_accounts').catch(() => [])]);
     const fin = ['admin', 'accountant'].includes(ME.role);

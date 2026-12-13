@@ -102,10 +102,11 @@ module.exports = ctx => {
     async handle(req, res, url, [a, b], me) {
       if (a !== 'spend-approvals') return false;
       const m = req.method;
-      if (m === 'GET') return send(res, 200, view(me)), true;
+      const oa = me.role === 'office_admin';                                 // office administrator: purchase orders only, never supplier payments
+      if (m === 'GET') { const v = view(me); return send(res, 200, oa ? { ...v, need_pay: [], rows: v.rows.filter(r => r.kind === 'po'), pending: v.rows.filter(r => r.kind === 'po' && r.status === 'pending').length } : v), true; }
       if (m === 'POST' && !b) {                                              // ask for approval
         const x = await readBody(req), kind = x.kind, id = +x.ref_id;
-        if (!['po', 'payment'].includes(kind)) bad('Invalid request');
+        if (!['po', 'payment'].includes(kind) || (oa && kind !== 'po')) bad('Invalid request');
         let amount, label;
         if (kind === 'po') {
           const po = poRow(id); if (!po) bad('Purchase order not found'); if (poState(po) === 'none') bad('This purchase order does not need approval'); if (poState(po) === 'approved') bad('This purchase order is already approved');

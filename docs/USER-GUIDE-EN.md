@@ -269,8 +269,27 @@ Menu: **Settings** → company card (administrator). These texts are printed on 
 | **Procurement officer** | RFQs, purchase orders, subcontracts, expenses, suppliers |
 | **Storekeeper** | Stock and purchase orders |
 | **HR** | Employees, leave, requests, letters, payroll; no accounts |
+| **Office Administrator** | Prepares and follows up; the admin approves, pays and posts. See 3.1.1 |
 | **Viewer** | Read only |
 | **Employee (portal)** | Their own portal only (leave, payslips, requests, attendance) |
+
+#### 3.1.1 Office Administrator
+The office administrator prepares the work; the **admin approves, pays and posts**.
+
+| | |
+|---|---|
+| **Prepares (create and edit)** | Clients and suppliers · tenders and quotations (print and send quotations) · RFQs and purchase orders (the spend approval rule as before) · **draft supplier bills** (menu **Draft supplier bills**: no effect on the accounts until the admin approves one, then it becomes a normal supplier bill) · employees' personal data, documents and expiry dates (Emirates ID, residence, passport) · leave, employee requests, letters, attendance · **payroll: generate, refresh and edit the draft lines** · petty cash expenses (below) · documents, tasks, programme, notes, compliance (licences and renewals) · follow-up notes on sales invoices and **payment reminder drafts** (menu **Payment reminder drafts**: the admin or the accountant sends them) |
+| **Views only** | Projects and their status · sales invoices, client balances, ageing and client statements · stock, equipment, hired labour and rentals |
+| **Never** | General ledger, journals, chart of accounts, financial statements, cash flow · bank, bank accounts, cheques, guarantees, recording payments or receipts · VAT and corporate tax · partners · any approve, finalize, pay, bank (WPS) file, convert, void or delete · users and settings · salaries and bank details of employees (entering them is for the admin / HR) |
+
+**Petty cash.** On **Petty cash** the office administrator sees their own custody and the admin's, and enters what was spent from it (**+ Expense from petty cash**, with the receipt). Each expense waits for the admin's approval. Anything the admin pays personally is recorded **from the admin's petty cash custody**, never as a reimbursement owed to the admin. Approving an expense on one's own custody needs the self-approver setting (`SELF_APPROVER_USERNAME` on the server), as for every self-approval.
+
+#### 3.1.2 Restricted persons
+**Settings → Restricted persons** (admin only) lists the people whose personal money the office administrator never sees: salary and allowances, contract and bank details, salary documents, their payroll line (**the payroll totals the office administrator sees leave it out**), payslips, staff statements, expense claims and reimbursements, advances, end-of-service. This is enforced on the server: screens, reports, exports, printable documents, notes, the assistant and Claude all get the same filtered data.
+- **Not set** (the default): every admin account and the employee linked to it. Link each admin account to its employee record (**Users & roles**), or the card warns you.
+- **Set**: choose employees and / or user accounts and press **Save the list**. **Back to the default** clears it.
+- The person's name still appears where they approve or hold petty cash, and **their petty cash custody stays open** for expenses entered for their approval.
+- The admin prepares and approves the restricted persons' payroll lines.
 
 ### 3.2 Add a user
 1. **Settings** → **Users & roles** → **+ User**.

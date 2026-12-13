@@ -100,6 +100,10 @@ module.exports = ctx => {
         return send(res, 200, { url: `/api/report-pdf/${token}`, bytes: pdf.length }), true;
       }
       if (a !== 'doc' || req.method !== 'GET') return false;
+      if (ctx.restricted && ctx.restricted.applies(me)) {                  // office administrator: no payslip / letter / statement of a restricted person,
+        const R = ctx.restricted, owner = R.docOwner(kind, id);            // and petty cash receipts only of the custody she works with
+        if (kind === 'custody_receipt' ? !R.custodians(me).has(+owner) : R.hide(me, owner)) return send(res, 404, { error: 'not found' }), true;
+      }
       const { html, filename } = ctx.renderPage(kind, +id, me, url.searchParams.get('print') === '1', url.searchParams);
       if (c === 'pdf') {
         let pdf; try { pdf = await ctx.pdf(html); } catch (e) { return send(res, 503, { error: e.message }), true; }

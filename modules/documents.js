@@ -1,10 +1,15 @@
 // Attachments: contracts, licences, invoices from suppliers, employee papers… with expiry tracking.
 const { READERS, OPS, FIN, SITE } = require('../lib/acl');
+const OA = 'office_admin';
+// a restricted person's papers the office administrator may see: identity, medical & insurance, leave, training & HSE — never contracts,
+// payroll, letters (salary certificates), offboarding or untyped files (lib/restricted.js)
+const { hrTarget } = require('../lib/hrdocs');
+const OA_SEES = ['01 Identity', '03 Medical & Insurance', '04 Leave', '08 Training & HSE'];
 const ENTITIES = {                     // entity: [read roles, write roles]
-  project: [[...READERS, 'qs', ...SITE, 'procurement'], [...OPS, 'qs', 'site_engineer']], party: [READERS, OPS], bill: [READERS, FIN], invoice: [READERS, FIN],
-  purchase_order: [[...READERS, 'procurement', 'storekeeper'], [...OPS, 'procurement']], subcontract: [[...READERS, 'qs', 'procurement'], [...OPS, 'qs']],
+  project: [[...READERS, 'qs', ...SITE, 'procurement', OA], [...OPS, 'qs', 'site_engineer']], party: [[...READERS, OA], [...OPS, OA]], bill: [READERS, FIN], invoice: [[...READERS, OA], FIN],
+  purchase_order: [[...READERS, 'procurement', 'storekeeper', OA], [...OPS, 'procurement', OA]], subcontract: [[...READERS, 'qs', 'procurement'], [...OPS, 'qs']],
   client_pc: [[...READERS, 'qs'], [...OPS, 'qs']],
-  employee: [['admin', 'accountant', 'hr'], ['admin', 'hr']], expense_claim: [['admin', 'accountant', 'manager'], ['admin', 'accountant', 'manager']], company: [['admin', 'accountant', 'hr'], ['admin', 'accountant']],
+  employee: [['admin', 'accountant', 'hr', OA], ['admin', 'hr', OA]], expense_claim: [['admin', 'accountant', 'manager'], ['admin', 'accountant', 'manager']], company: [['admin', 'accountant', 'hr', OA], ['admin', 'accountant', OA]],
 };
 const MIMES = ['application/pdf', 'image/png', 'image/jpeg', 'image/webp', 'text/plain', 'text/csv', 'application/msword', 'application/vnd.ms-excel',
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'];
@@ -29,11 +34,12 @@ module.exports = ctx => {
     async handle(req, res, url, [a, b, c], me) {
       if (a !== 'documents') return false;
       const m = req.method;
+      const R = ctx.restricted, seen = r => !(r.entity === 'employee' && R && R.hide(me, r.entity_id)) || (!!r.doc_type && OA_SEES.includes(hrTarget(r.doc_type)[0]));
       if (m === 'GET' && !b) {
         const entity = url.searchParams.get('entity'), eid = +url.searchParams.get('entity_id') || 0;
         if (entity) { if (!allowed(me.role, entity, false)) return send(res, 403, { error: 'your role does not allow this action' }), true; }
         const rows = db.prepare(`SELECT id,entity,entity_id,category,doc_type,name,mime,size,expiry_date,uploaded_by,created FROM documents ${entity ? 'WHERE entity=? AND entity_id=?' : ''} ORDER BY id DESC`).all(...(entity ? [entity, eid] : []));
-        return send(res, 200, rows.filter(r => allowed(me.role, r.entity, false))), true;
+        return send(res, 200, rows.filter(r => allowed(me.role, r.entity, false) && seen(r))), true;
       }
       if (m === 'POST' && !b) {
         const body = await readBody(req, 12e6);
@@ -48,7 +54,7 @@ module.exports = ctx => {
         return send(res, 200, { id: Number(r.lastInsertRowid) }), true;
       }
       const d = db.prepare('SELECT * FROM documents WHERE id=?').get(+b);
-      if (!d) return send(res, 404, { error: 'not found' }), true;
+      if (!d || !seen(d)) return send(res, 404, { error: 'not found' }), true;
       if (m === 'GET' && c === 'download') {
         if (!allowed(me.role, d.entity, false)) return send(res, 403, { error: 'your role does not allow this action' }), true;
         res.writeHead(200, { 'Content-Type': d.mime, 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(d.name)}`, 'Content-Security-Policy': "default-src 'none'; sandbox" });

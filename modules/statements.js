@@ -91,10 +91,12 @@ module.exports = ctx => {
     async handle(req, res, url, [a, b, c], me) {
       const q = url.searchParams;
       if (a === 'aging' && req.method === 'GET') {
+        if (b === 'payable' && me.role === 'office_admin') return send(res, 403, { error: 'your role does not allow this action' }), true;   // collections: clients only
         const type = b === 'payable' ? 'payable' : 'receivable', asOf = dateOk(q.get('as_of')) ? q.get('as_of') : today();
         return send(res, 200, aging(type, asOf)), true;
       }
       if (a !== 'statement' || !b) return false;
+      if (me.role === 'office_admin' && ctx.db.prepare('SELECT type FROM parties WHERE id=?').get(+b)?.type !== 'client') return send(res, 403, { error: 'your role does not allow this action' }), true;
       if (req.method === 'GET') { const to = dateOk(q.get('to')) ? q.get('to') : today(), from = dateOk(q.get('from')) ? q.get('from') : null; return send(res, 200, statement(+b, from, to)), true; }
       if (req.method === 'POST' && c === 'email') {
         const x = await readBody(req), to = dateOk(x.to_date) ? x.to_date : today(), from = dateOk(x.from) ? x.from : null;
