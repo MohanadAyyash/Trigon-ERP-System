@@ -255,7 +255,7 @@ module.exports = ctx => {
       const m = req.method;
       // ---------- approvals (any user who is an approver) ----------
       if (a === 'approvals') {
-        if (m === 'GET' && !b) return send(res, 200, queue(me)), true;
+        if (m === 'GET' && !b) return send(res, 200, ctx.restricted.filter(me, queue(me))), true;
         if (m === 'PUT' && b) {
           const s = db.prepare('SELECT * FROM approval_steps WHERE id=?').get(+b); if (!s) bad('Not found');
           const x = await readBody(req);
@@ -278,7 +278,7 @@ module.exports = ctx => {
         if (m === 'GET') return send(res, 200, todayState(e)), true;
         if (m === 'POST') { const x = await readBody(req); const r = clock(e, { kind: x.kind, lat: x.lat, lng: x.lng, accuracy: x.accuracy }, me.username, 'mobile'); audit(req, 'clock', 'attendance', e.id, `${r.kind} ${r.inside === false ? 'outside' : ''}`); return send(res, 200, r), true; }
       }
-      if (a === 'me' && b === 'approvals' && m === 'GET') return send(res, 200, queue(me)), true;
+      if (a === 'me' && b === 'approvals' && m === 'GET') return send(res, 200, ctx.restricted.filter(me, queue(me))), true;
       // ---------- crew clock-in by a supervisor, HR corrections ----------
       if (a === 'attendance' && b === 'clock' && m === 'POST') {
         const x = await readBody(req), ids = (Array.isArray(x.employee_ids) ? x.employee_ids : [x.employee_id]).map(Number).filter(Boolean);
@@ -310,7 +310,8 @@ module.exports = ctx => {
         }
       }
       if (b === 'checklist') {
-        if (m === 'GET') return send(res, 200, { onboarding: checklist(+c, 'onboarding'), offboarding: checklist(+c, 'offboarding'), offboard: db.prepare('SELECT * FROM hr_offboarding WHERE employee_id=?').get(+c) || null }), true;
+        if (m === 'GET') { const ob = db.prepare('SELECT * FROM hr_offboarding WHERE employee_id=?').get(+c) || null;   // the settlement figures of a restricted person: not for the office administrator
+          return send(res, 200, { onboarding: checklist(+c, 'onboarding'), offboarding: checklist(+c, 'offboarding'), offboard: ob && ctx.restricted.hide(me, +c) ? { ...ob, settlement: null, other_deductions: null } : ob }), true; }
         if (m === 'PUT') {
           const x = await readBody(req), it = db.prepare('SELECT * FROM hr_checklist WHERE id=?').get(+c); if (!it) bad('Not found');
           db.prepare('UPDATE hr_checklist SET done=?, done_by=?, done_at=?, note=? WHERE id=?').run(x.done ? 1 : 0, x.done ? me.username : null, x.done ? today() : null, x.note ?? it.note, it.id);
@@ -320,6 +321,7 @@ module.exports = ctx => {
       if (b === 'onboarding' && m === 'POST') { if (!emp(+c)) bad('Employee not found'); startList(+c, 'onboarding'); audit(req, 'start', 'onboarding', +c); return send(res, 200, checklist(+c, 'onboarding')), true; }
       if (b === 'offboarding') {
         const e = emp(+c); if (!e) bad('Employee not found');
+        if (m === 'POST' && ctx.restricted.hide(me, e.id)) return send(res, 403, { error: 'The offboarding of this person is done by the administrator' }), true;
         if (m === 'POST' && !d) {
           const x = await readBody(req);
           if (!/^\d{4}-\d\d-\d\d$/.test(x.last_day || '')) bad('Enter the last working day');

@@ -277,11 +277,16 @@ module.exports = ctx => {
       }
       // ---------- expense claims (approvers and accounts) ----------
       if (a === 'expense_claims') {
+        // office administrator: a restricted person's own-money claims (reimbursements owed to that person) are not hers to see; the petty cash
+        // custody she works with (her own, the administrator's) stays open: she enters its expenses, for the administrator's approval
+        const R = ctx.restricted, OA = R && R.applies(me), seen = c => !OA || c.paid_from === 'custody' || !R.hide(me, c.employee_id);
         if (m === 'GET' && !b) {
-          const st = q('status'), rows = listClaims(st ? 'WHERE status=?' : '', st ? [st] : []);
+          const st = q('status'), rows = listClaims(st ? 'WHERE status=?' : '', st ? [st] : []).filter(seen);
           return send(res, 200, { rows: rows.map(r => { const why = r.status === 'pending' ? approvalBlock(me, r.total, r.employee_id, r.requested_by_id, claimDayTotal(r)) : null; return { ...r, can_decide: r.status === 'pending' && !why, block: why }; }), accountant_limit: accLimit() }), true;
         }
-        if (m === 'POST' && !b) { const x = await readBody(req); const id = createClaim(x, x.employee_id, me); audit(req, 'create', 'expense_claims', id, 'on behalf'); return send(res, 200, { id }), true; }
+        if (m === 'POST' && !b) { const x = await readBody(req);
+          if (OA && (x.paid_from !== 'custody' || !R.custodians(me).has(+x.employee_id))) refuse('You can enter expenses paid from petty cash — yours or the administrator\'s — for approval');
+          const id = createClaim(x, x.employee_id, me); audit(req, 'create', 'expense_claims', id, 'on behalf'); return send(res, 200, { id }), true; }
         if (m === 'POST' && b === 'reimburse') {                       // pay the employee what the approved claims owe him
           if (!['admin', 'accountant'].includes(me.role)) refuse('Reimbursements are paid by the accounts (administrator or accountant)');
           const x = await readBody(req), e = emp(x.employee_id); if (!e) bad('Select the employee');
@@ -308,7 +313,7 @@ module.exports = ctx => {
           if (db.prepare('SELECT 1 FROM bank_lines WHERE payment_id=?').get(p.id)) bad('This payment is matched to a bank statement line — unmatch it first');
           db.prepare('DELETE FROM payments WHERE id=?').run(p.id); audit(req, 'delete', 'claim_reimbursement', p.id, `${p.amount}`); return send(res, 200, { ok: 1 }), true;
         }
-        const cl = b && /^\d+$/.test(b) && claim(b); if (!cl) return send(res, 404, { error: 'not found' }), true;
+        const cl = b && /^\d+$/.test(b) && claim(b); if (!cl || !seen(cl)) return send(res, 404, { error: 'not found' }), true;
         if (m === 'GET' && !c) return send(res, 200, claimView(cl)), true;
         if (m === 'POST' && c === 'decide') {
           const x = await readBody(req);

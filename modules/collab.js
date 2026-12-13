@@ -178,6 +178,7 @@ module.exports = ctx => {
         const RES = { project: 'projects', party: 'parties', invoice: 'invoices', quote: 'quotes', bill: 'bills', po: 'purchase_orders', employee: 'employees', task: 'tasks', subcontract: 'subcontracts', tender: 'tenders' };
         const mayNote = (entity, id) => {
           if (!RES[entity] || !require('../lib/acl').can(me.role, 'GET', RES[entity])) return false;
+          if (entity === 'employee' && ctx.restricted && ctx.restricted.hide(me, id)) return false; // restricted persons (lib/restricted.js)
           const sc = ctx.siteScope ? ctx.siteScope(me) : null; if (!sc) return true;
           if (entity === 'project') return sc.projects.has(id);
           if (entity === 'employee') return sc.emps.has(id);

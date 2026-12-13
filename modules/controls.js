@@ -15,6 +15,7 @@ module.exports = ctx => {
   const rulesFrom = () => { const d = getSettings().ledger_rules_from; return isDate(d) ? d : ''; };
   ctx.ledgerRulesFrom = rulesFrom;
   const closed = d => { const l = lockDate(); return !!l && isDate(d) && d <= l; };
+  ctx.periodClosed = closed;                                              // e.g. approving a draft supplier bill (officedrafts.js)
   const refuse = (what, d) => bad(`The accounting period is closed up to ${lockDate()} — ${what} dated ${d} cannot be added or changed. Use a date after the closing date (for a correction: a credit note or a journal entry in the open period), or ask the administrator to reopen the period in Settings.`);
   const DATED = { invoices: 'date', bills: 'date', payments: 'date', petty_topups: 'date', journal_entries: 'date', sub_certs: 'date', stock_moves: 'date', partner_txns: 'date', partner_allocations: 'date' };   // records that feed the ledger
   const OPEN_ACTIONS = ['credit-note', 'email', 'pdf', 'share', 'remind', 'statement'];   // allowed on a closed document: they add nothing to the closed period

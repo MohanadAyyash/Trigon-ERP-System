@@ -183,6 +183,15 @@ module.exports = ctx => {
       }
       // ---------- custody: hand-over and return (the accounts) ----------
       if (a === 'petty_custody') {
+        // office administrator: only the custody she works with (her own and the administrator's); not the office float (cash / bank)
+        const R = ctx.restricted, OA = R && R.applies(me), mine = OA ? R.custodians(me) : null;
+        if (OA && m === 'GET' && !b) {
+          const cs = custodians().filter(x => mine.has(+x.id));
+          return send(res, 200, { custodians: cs, float: null, held_by_employees: round(cs.reduce((s, x) => s + x.held, 0)),
+            handovers: db.prepare("SELECT t.*, e.name employee_name, e.employee_no FROM petty_topups t JOIN employees e ON e.id=t.employee_id ORDER BY t.date DESC, t.id DESC LIMIT 300").all().filter(t => mine.has(+t.employee_id)),
+            approved_requests: [] }), true;
+        }
+        if (OA && b && /^\d+$/.test(b) && !mine.has(+b)) return send(res, 404, { error: 'not found' }), true;
         if (m === 'GET' && !b) {
           const st = ctx.pettyState ? ctx.pettyState() : null;
           return send(res, 200, { custodians: custodians(), float: st ? st.balance : null, held_by_employees: round(custodians().reduce((s, x) => s + x.held, 0)),
