@@ -192,6 +192,10 @@ body[data-role=viewer] .tc-window .btn.sm{display:inline-flex}
 #gotores button{display:flex;justify-content:space-between;gap:12px;width:100%;background:none;border:0;padding:9px 10px;border-radius:3px;cursor:pointer;text-align:start}
 #gotores button:hover,#gotores button.sel{background:#ECEAE4}
 .gotoempty{padding:10px}
+.gotobox{max-width:620px}
+.gotogrp{font-size:11px;font-weight:600;letter-spacing:.02em;padding:10px 10px 3px;text-transform:uppercase}
+.gotot{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.gotom{flex:none;white-space:nowrap;font-variant-numeric:tabular-nums}
+#main tr.found>td{background:#FFF3C4;transition:background .6s}
 /* page title: thin Steel Blue rule under it, like the letterhead */
 .main>.bar:has(>h1,>.ttl){border-bottom:1.5px solid var(--brand);padding-bottom:10px;margin-bottom:16px}.main>.bar>h1,.main>.bar>.ttl>h1{margin:0}
 /* Trigon identity: icons, figures, forms, alerts, notices, sign-in (nothing of the old look) */

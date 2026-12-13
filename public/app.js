@@ -150,7 +150,7 @@ function shell() {
   const links = NAVT.map(s => s.key === null ? s.items.map(navLink).join('')
     : `<div class="g" data-g="${esc(s.key)}"><button type="button" class="gh" aria-expanded="false"><span class="gbar"></span><span class="t">${tr(s.ar, s.en)}</span><span class="cnt">${s.items.length}</span></button><div class="items">${s.items.map(navLink).join('')}</div></div>`).join('');
   $('#app').innerHTML = `<div class="topbar"><button type="button" id="menu" aria-label="menu">${ico('menu')}</button><span class="tb">${topBrand()}</span></div><div class="scrim" id="scrim"></div><div class="shell"><nav class="side"><div class="brand">${sideBrand()}</div>
-    <button type="button" class="gotob" id="goto">${ico('search')}<span>${tr('انتقل إلى…', 'Go to…')}</span><kbd>Ctrl K</kbd></button>
+    <button type="button" class="gotob" id="goto">${ico('search')}<span>${tr('بحث…', 'Search…')}</span><kbd>Ctrl K</kbd></button>
     ${links}
     <a class="guide" href="${guideUrl()}" target="_blank" rel="noopener">${ico('book')} ${tr('دليل الاستخدام', 'User guide')}</a><div class="foot"><button class="btn" id="lang">${lang === 'ar' ? 'English' : 'عربي'}</button><button class="btn" id="out">${tr('خروج', 'Logout')}</button></div></nav>
     <main class="main" id="main"></main></div>`;
@@ -176,32 +176,77 @@ window.onhashchange = () => {
   $('.side').classList.remove('open'); $('#scrim').classList.remove('on');   // phone drawer: closed however the page was reached (Go to, notification)
   markRoute(); render(); if (window.onShell) onShell();
 };
-// "Go to" (Ctrl+K / ⌘K): type part of a page name, Arabic or English, to open it. Only the pages of this user's menu are searched.
+// "Search" (Ctrl+K / ⌘K): page names of this user's menu, and records of every kind the user may open (GET /api/search: numbers,
+// names, amounts, payroll months). Enter / click opens the record: its window, or its page with the row opened and highlighted.
+const HITK = { invoice: ['فواتير العملاء', 'Sales invoices'], quote: ['عروض الأسعار', 'Quotations'], bill: ['فواتير الموردين والمصروفات', 'Supplier bills & expenses'],
+  payment: ['المدفوعات والمقبوضات', 'Payments & receipts'], po: ['أوامر الشراء', 'Purchase orders'], rfq: ['طلبات الأسعار', 'RFQs'], subcontract: ['مقاولو الباطن', 'Subcontracts'],
+  project: ['المشاريع', 'Projects'], party: ['العملاء والموردون', 'Clients & suppliers'], employee: ['الموظفون', 'Employees'], payroll: ['أشهر الرواتب', 'Payroll months'],
+  tender: ['المناقصات', 'Tenders'], document: ['المستندات', 'Documents'], task: ['المهام', 'Tasks'] };
+const HITTAG = { in: ['مقبوض', 'Receipt'], out: ['مدفوع', 'Payment'], draft: ['مسودة', 'Draft'], final: ['معتمد', 'Final'], client: ['عميل', 'Client'], supplier: ['مورد', 'Supplier'],
+  subcontractor: ['مقاول باطن', 'Subcontractor'], todo: ['للتنفيذ', 'To do'], doing: ['قيد التنفيذ', 'In progress'], done: ['منجز', 'Done'], cancelled: ['ملغى', 'Cancelled'] };
+let FOCUS = null;                                                         // a record to open once its page has rendered: { route, id }
+const openHit = guard(async h => {
+  const o = h.open || {};
+  if (o.type === 'invoice') { go('invoices'); return openInvoice(o.id); }
+  if (o.type === 'quote') { go('quotes'); return docModal('quotes', await api('GET', 'quotes/' + o.id)); }
+  if (o.type === 'bill') { go('bills'); return openBill(o.id); }
+  if (o.type === 'month') sessionStorage.pm = o.month;
+  if (o.type === 'row') FOCUS = { route: h.route, id: o.id };
+  if (route === h.route) render(); else go(h.route);                       // same page: no hashchange, so render again
+});
+// after a page renders: open (or at least show) the record the search pointed at
+const applyFocus = () => {
+  if (!FOCUS || FOCUS.route !== route) return; const id = FOCUS.id; FOCUS = null;
+  const tr_ = document.querySelector(`#main tr[data-id="${id}"]`); if (!tr_) return;
+  tr_.scrollIntoView({ block: 'center' }); tr_.classList.add('found'); setTimeout(() => tr_.classList.remove('found'), 4000);
+  if (tr_.classList.contains('click')) tr_.click();
+};
 function openGoto() {
   if ($('.goto')) return $('#gotoq').focus();
-  const box = document.createElement('div'); box.className = 'goto'; box.setAttribute('role', 'dialog'); box.setAttribute('aria-label', tr('انتقل إلى', 'Go to'));
-  box.innerHTML = `<div class="gotobox"><input id="gotoq" autocomplete="off" placeholder="${tr('اكتب اسم الصفحة…', 'Type a page name…')}"><div id="gotores"></div></div>`;
+  const box = document.createElement('div'); box.className = 'goto'; box.setAttribute('role', 'dialog'); box.setAttribute('aria-label', tr('بحث', 'Search'));
+  box.innerHTML = `<div class="gotobox"><input id="gotoq" autocomplete="off" placeholder="${tr('رقم فاتورة، اسم عميل، مبلغ، شهر رواتب، صفحة…', 'Invoice no., client name, amount, payroll month, page…')}"><div id="gotores"></div></div>`;
   document.body.appendChild(box);
-  const q = $('#gotoq'), res = $('#gotores'); let hits = [], sel = 0;
-  const close = () => { box.remove(); const b = $('#goto'); if (b) b.focus(); };
-  const pick = h => { close(); go(h.row[0]); };
+  const q = $('#gotoq'), res = $('#gotores'); let pages = [], recs = [], items = [], sel = 0, timer = null, seq = 0, busy = false;
+  const close = () => { clearTimeout(timer); box.remove(); const b = $('#goto'); if (b) b.focus(); };
+  const pick = it => { close(); if (it.page) go(it.page.row[0]); else openHit(it.hit); };
   const draw = () => {
-    hits = navSearch(NAVT, q.value); sel = 0;
-    res.innerHTML = hits.length ? hits.map((h, i) => `<button type="button" data-r="${h.row[0]}" class="${i === sel ? 'sel' : ''}">${esc(tr(h.row[1], h.row[2]))}${h.section.key === null ? '' : `<span class="muted">${esc(tr(h.section.ar, h.section.en))}</span>`}</button>`).join('')
-      : `<div class="muted gotoempty">${tr('لا توجد صفحة بهذا الاسم', 'No page with that name')}</div>`;
+    items = [...pages.map(page => ({ page })), ...recs.map(hit => ({ hit }))]; sel = Math.min(sel, Math.max(0, items.length - 1));
+    let last = null, html = '';
+    items.forEach((it, i) => {
+      const g = it.page ? 'pages' : it.hit.kind;
+      if (g !== last && (recs.length || !it.page)) html += `<div class="gotogrp muted">${it.page ? tr('الصفحات', 'Pages') : esc(tr(...(HITK[g] || [g, g])))}</div>`;
+      last = g;
+      html += it.page
+        ? `<button type="button" data-i="${i}" data-r="${it.page.row[0]}" class="${i === sel ? 'sel' : ''}">${esc(tr(it.page.row[1], it.page.row[2]))}${it.page.section.key === null ? '' : `<span class="muted">${esc(tr(it.page.section.ar, it.page.section.en))}</span>`}</button>`
+        : `<button type="button" data-i="${i}" class="${i === sel ? 'sel' : ''}"><span class="gotot"><b dir="auto">${esc(it.hit.title || '')}</b>${it.hit.tag ? ` <span class="pill">${esc(HITTAG[it.hit.tag] ? tr(...HITTAG[it.hit.tag]) : it.hit.tag)}</span>` : ''}${it.hit.sub ? ` <span class="muted" dir="auto">${esc(it.hit.sub)}</span>` : ''}</span><span class="muted gotom">${it.hit.date ? esc(String(it.hit.date).slice(0, 10)) : ''}${it.hit.amount != null ? ` · ${money(it.hit.amount)}` : ''}</span></button>`;
+    });
+    res.innerHTML = html || `<div class="muted gotoempty">${busy ? tr('جارٍ البحث…', 'Searching…') : tr('لا توجد نتائج', 'Nothing found')}</div>`;
   };
-  q.oninput = draw;
+  const run = () => {
+    pages = navSearch(NAVT, q.value); recs = []; sel = 0;
+    const text = q.value.trim(); clearTimeout(timer);
+    if (text.length < 2) { busy = false; return draw(); }
+    busy = true; draw();
+    const my = ++seq;
+    timer = setTimeout(async () => {
+      const r = await api('GET', 'search?q=' + encodeURIComponent(text)).catch(() => ({ hits: [] }));
+      if (my !== seq || !document.body.contains(box)) return;            // a newer query was typed meanwhile, or the box was closed
+      busy = false; recs = r.hits || []; draw();
+    }, 200);
+  };
+  q.oninput = run;
   q.onkeydown = e => {
     if (e.key === 'Escape') { e.preventDefault(); close(); }
-    else if (e.key === 'Enter') { e.preventDefault(); if (hits[sel]) pick(hits[sel]); }
+    else if (e.key === 'Enter') { e.preventDefault(); if (items[sel]) pick(items[sel]); }
     else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-      e.preventDefault(); sel = Math.max(0, Math.min(hits.length - 1, sel + (e.key === 'ArrowDown' ? 1 : -1)));
-      res.querySelectorAll('button').forEach((b, i) => b.classList.toggle('sel', i === sel));
+      e.preventDefault(); sel = Math.max(0, Math.min(items.length - 1, sel + (e.key === 'ArrowDown' ? 1 : -1)));
+      res.querySelectorAll('button').forEach(b => b.classList.toggle('sel', +b.dataset.i === sel));
+      const b = res.querySelector('button.sel'); if (b) b.scrollIntoView({ block: 'nearest' });
     }
   };
-  res.onclick = e => { const b = e.target.closest('button[data-r]'); if (b) pick(hits[[...res.children].indexOf(b)]); };
+  res.onclick = e => { const b = e.target.closest('button[data-i]'); if (b) pick(items[+b.dataset.i]); };
   box.onclick = e => { if (e.target === box) close(); };
-  draw(); q.focus();
+  run(); q.focus();
 }
 document.addEventListener('keydown', e => {                               // registered once; e.code so it also works on an Arabic keyboard
   if (!(e.ctrlKey || e.metaKey) || e.code !== 'KeyK') return;
@@ -217,6 +262,7 @@ const render = async () => {
   const [p, id] = route.split('/'); $('#main').innerHTML = '';
   try {
     await (PAGES[p] || PAGES[landing()])(id);
+    applyFocus();                                                         // a record chosen in the search box
     if (ME.role !== 'employee' && $('#main').children.length) { let bar = $('#main .bar'); if (!bar) { const h = $('#main h1'); bar = document.createElement('div'); bar.className = 'bar'; if (h) { h.replaceWith(bar); bar.append(h); bar.insertAdjacentHTML('beforeend', '<span class="sp"></span>'); } else $('#main').prepend(bar); } bar.insertAdjacentHTML('beforeend', `<button class="btn sec sm noprint" id="prt">${ico('print')} ${tr('طباعة بالترويسة', 'Print on letterhead')}</button>`); $('#prt').onclick = printReport; }
     const h1 = $('#main .bar > h1'), sec = NAVT.find(x => x.key !== null && x.key === navGroupOf(NAVT, p));   // section name above the page title
     if (h1 && sec) { const t = document.createElement('div'); t.className = 'ttl'; h1.replaceWith(t); t.innerHTML = `<div class="crumb">${esc(tr(sec.ar, sec.en))}</div>`; t.append(h1); }

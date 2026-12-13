@@ -95,7 +95,14 @@
 - **Side menu** (on the right in Arabic, on the left in English) grouped as: Projects & sales, Procurement & stock, Accounting, Human resources, Tax & compliance.
 - You only see the pages your role allows (see section 3).
 - Each group of the menu is collapsed: click its title to open it, and the group that was open closes. The group of the page you are on opens by itself, and the menu stays where it is when you move between pages.
-- **🔍 Go to…** at the top of the menu (or **Ctrl+K**, **⌘K** on a Mac): type part of a page name in English or Arabic (e.g. payroll, cheque, VAT) and press **Enter** to open it. The arrow keys move between results and **Esc** closes it. It only searches the pages your role allows.
+- **🔍 Search…** at the top of the menu (or **Ctrl+K**, **⌘K** on a Mac), from any page including the home page. You can type:
+  - part of a page name (e.g. payroll, cheque, VAT);
+  - a document number (`INV-2026-014`, `PO-…`);
+  - a client, supplier, project or employee name, or an employee number (`T007`);
+  - a payroll month (`2026-10`, `10/2026`, `October 2026`, `رواتب أكتوبر`);
+  - **an amount** (`12500`, `12,500` or `AED 12,500.00`). An amount lists every sales invoice, supplier bill, purchase order, quotation and payment of that amount: total with VAT, amount without VAT or open balance.
+
+  Results are grouped by kind. **Enter** or a click opens the record: the invoice itself, the payroll of that month, or the page with that row opened and highlighted. The arrow keys move between results and **Esc** closes the box. Only what your role may open is found. Site engineers and foremen see their projects only and no amounts, and the office administrator never sees a restricted person's pay.
 - On a phone the menu opens from the **☰** button at the top.
 - Most lists work the same way: **+ Add** (or **+ New**) opens a form; click any row to open and edit it; **Save** stores it; **Delete** removes it (when allowed).
 - Every page has a **🖨 Print on letterhead** button, and most lists have an **Excel** button.

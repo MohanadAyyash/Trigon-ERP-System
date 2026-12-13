@@ -70,7 +70,7 @@ module.exports = ctx => {
     if (read('bills')) add('bill', e.bills.filter(b => inScope(b.project_id)), b => ({ id: b.id, rank: rank([b.reference], [b.party_name, b.description, b.project_name, b.date], [b.total, b.amount, b.balance]),
       title: b.reference || b.description || `#${b.id}`, sub: [b.party_name, b.reference ? b.description : '', b.project_name].filter(Boolean).join(' · '), date: b.date, amount: b.total, route: 'bills', open: { type: 'bill', id: b.id } }));
     if (read('payments')) add('payment', e.payments.filter(() => !sc), p => ({ id: p.id, rank: rank([p.reference], [p.party_name, p.ref_label, p.notes, p.date], [p.amount]),
-      title: p.reference || p.ref_label || `#${p.id}`, sub: [p.kind === 'in' ? 'in' : 'out', p.party_name, p.ref_label].filter(Boolean).join(' · '), date: p.date, amount: p.amount, route: 'payments', open: { type: 'row', id: p.id } }));
+      title: p.reference || p.ref_label || `#${p.id}`, tag: p.kind === 'in' ? 'in' : 'out', sub: [p.party_name, p.ref_label].filter(Boolean).join(' · '), date: p.date, amount: p.amount, route: 'payments', open: { type: 'row', id: p.id } }));
     if (read('purchase_orders') && ctx.poView) add('po', db.prepare('SELECT * FROM purchase_orders').all().filter(p => inScope(p.project_id)).map(ctx.poView), p => ({ id: p.id,
       rank: rank([p.number], [p.supplier_name, p.project_name, p.notes, p.date], [p.total, p.subtotal]), title: p.number, sub: [p.supplier_name, p.project_name].filter(Boolean).join(' · '), date: p.date, amount: p.total, route: 'po', open: { type: 'row', id: p.id } }));
     if (read('rfqs')) add('rfq', db.prepare('SELECT id, number, date, project_id, description FROM rfqs').all().filter(r => inScope(r.project_id)), r => ({ id: r.id,
@@ -80,14 +80,14 @@ module.exports = ctx => {
     if (read('projects')) add('project', Object.values(e.projects).filter(p => inScope(p.id)), p => ({ id: p.id, rank: rank([p.code], [p.name, party(p.client_id), p.location]),
       title: [p.code, p.name].filter(Boolean).join(' '), sub: [party(p.client_id), p.location].filter(Boolean).join(' · '), date: p.start_date, amount: null, route: `projects/${p.id}`, open: { type: 'route' } }));
     if (read('parties') && !sc) add('party', Object.values(e.parties), p => ({ id: p.id, rank: rank([p.trn], [p.name, p.email, p.phone]),
-      title: p.name, sub: [p.type, p.trn ? 'TRN ' + p.trn : '', p.phone].filter(Boolean).join(' · '), date: null, amount: null, route: 'parties', open: { type: 'row', id: p.id } }));
+      title: p.name, tag: p.type, sub: [p.trn ? 'TRN ' + p.trn : '', p.phone].filter(Boolean).join(' · '), date: null, amount: null, route: 'parties', open: { type: 'row', id: p.id } }));
     // employees: name, number, designation only, never pay (so a restricted person is found by name, nothing of his money)
     if (read('employees')) add('employee', db.prepare('SELECT id, employee_no, name, designation, nationality, status, project_id FROM employees').all().filter(x => !sc || sc.emps.has(x.id)), x => ({ id: x.id, rank: rank([x.employee_no], [x.name, x.designation, x.nationality]),
       title: x.name, sub: [x.employee_no, x.designation].filter(Boolean).join(' · '), date: null, amount: null, route: 'employees', open: { type: 'row', id: x.id } }));
     if (read('payroll') && !sc) {
       const months = db.prepare('SELECT month, COUNT(*) n, MIN(status) st FROM payroll GROUP BY month ORDER BY month DESC').all();
       add('payroll', months, m => ({ id: +m.month.replace('-', ''), rank: month === m.month ? 0 : m.month.startsWith(qn) ? 2 : -1,
-        title: m.month, sub: m.st === 'final' ? 'final' : 'draft', date: `${m.month}-01`, amount: null, route: 'payroll', open: { type: 'month', month: m.month } }));
+        title: m.month, tag: m.st === 'final' ? 'final' : 'draft', sub: '', date: `${m.month}-01`, amount: null, route: 'payroll', open: { type: 'month', month: m.month } }));
     }
     if (read('tenders')) add('tender', db.prepare('SELECT id, title, client_id, client_name, stage, value, submission_date, project_id FROM tenders').all().filter(t => !sc || inScope(t.project_id)), t => ({ id: t.id,
       rank: rank([], [t.title, t.client_name || party(t.client_id), t.stage], [t.value]), title: t.title, sub: [t.client_name || party(t.client_id), t.stage].filter(Boolean).join(' · '), date: t.submission_date, amount: t.value, route: 'tenders', open: { type: 'row', id: t.id } }));
@@ -95,7 +95,7 @@ module.exports = ctx => {
       .filter(d => ctx.docVisible(me, d) && (!sc || (d.entity === 'project' && inScope(d.entity_id)))), d => ({ id: d.id, rank: rank([], [d.name, d.doc_type, d.category]),
       title: d.name, sub: [d.entity, d.doc_type || d.category].filter(Boolean).join(' · '), date: d.created, amount: null, route: 'documents', open: { type: 'row', id: d.id } }));
     if (read('tasks')) add('task', db.prepare('SELECT id, title, description, status, due_date, project_id FROM tasks WHERE parent_id IS NULL').all().filter(t => !sc || inScope(t.project_id)), t => ({ id: t.id,
-      rank: rank([], [t.title, t.description]), title: t.title, sub: t.status, date: t.due_date, amount: null, route: `tasks/${t.id}`, open: { type: 'route' } }));
+      rank: rank([], [t.title, t.description]), title: t.title, tag: t.status, sub: '', date: t.due_date, amount: null, route: `tasks/${t.id}`, open: { type: 'route' } }));
 
     return out.sort((x, y) => x.r - y.r).slice(0, MAX).map(({ r, ...h }) => ({ ...h, amount: h.amount == null ? null : round(h.amount) }));
   }
