@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'">
+<title>Trigon ERP</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <h1>Trigon ERP</h1>
+
+  <section id="loading" hidden>
+    <div class="spin"></div>
+    <p>جارٍ تشغيل النظام…</p>
+    <p class="en" dir="ltr">Starting the ERP…</p>
+  </section>
+
+  <section id="error" hidden>
+    <p class="msg" id="err-ar"></p>
+    <p class="msg en" dir="ltr" id="err-en"></p>
+    <pre id="err-detail" dir="ltr" hidden></pre>
+    <div class="row">
+      <button id="retry" class="primary">إعادة المحاولة — Retry</button>
+      <button id="to-setup">إعدادات الاتصال — Connection settings</button>
+      <button id="log">سجل الخادم — Server log</button>
+    </div>
+  </section>
+
+  <section id="setup" hidden>
+    <p>كيف يتصل هذا الجهاز بالنظام؟ <span class="en" dir="ltr">How does this PC connect to the ERP?</span></p>
+
+    <label class="choice"><input type="radio" name="mode" value="local">
+      <span><b>النظام مثبت على هذا الجهاز</b> — يشغّله التطبيق تلقائياً (بدل Trigon-Start.bat).
+      <span class="en" dir="ltr"><b>The ERP is installed on this PC</b>: the app starts it for you (instead of Trigon-Start.bat).</span></span></label>
+    <div class="sub" id="local-box">
+      <div class="row"><input id="folder" readonly placeholder="مجلد النظام (فيه server.js) — ERP folder (with server.js)"><button id="browse">اختيار… — Browse…</button></div>
+    </div>
+
+    <label class="choice"><input type="radio" name="mode" value="remote">
+      <span><b>خادم المكتب أو الخادم على الإنترنت</b>
+      <span class="en" dir="ltr"><b>The office server or the online server</b></span></span></label>
+    <div class="sub" id="remote-box">
+      <input id="url" dir="ltr" placeholder="http://office-pc:3000   ·   https://erp.example.com">
+      <p class="hint">عنوان على الإنترنت يجب أن يبدأ بـ https. <span class="en" dir="ltr">An internet address must start with https.</span></p>
+    </div>
+
+    <label class="check"><input type="checkbox" id="login"> شغّل التطبيق عند تسجيل الدخول إلى ويندوز <span class="en" dir="ltr">Start with Windows</span></label>
+
+    <p class="msg" id="setup-err" hidden></p>
+    <div class="row"><button id="save" class="primary">حفظ واتصال — Save and connect</button></div>
+    <p class="hint">التطبيق لا يفتح ملف قاعدة البيانات بنفسه: كل شيء يمر عبر خادم النظام وصلاحياته وسجل التدقيق.
+      <span class="en" dir="ltr">The app never opens the database file itself: everything goes through the ERP server, its permissions and audit log.</span></p>
+  </section>
+</main>
+<script src="app.js"></script>
+</body>
+</html>
