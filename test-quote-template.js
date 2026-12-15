@@ -60,9 +60,22 @@ server.listen(0, async () => {
       '711,121.00', '746,677.05', 'Notes &amp; Exclusions', 'Monthly invoice every 30 days', 'Fake Signer', 'Operations Manager', 'Page " counter(page)']) assert.ok(sub.t.includes(s), 'sub template shows: ' + s);
     assert.equal((sub.t.match(/>Rate only</g) || []).length, 2, 'rate-only lines say "Rate only" in the amount'); assert.equal((sub.t.match(/>—</g) || []).length, 2, 'and "—" for the quantity');
     assert.ok(!/profit|margin|cost|budget/i.test(sub.t.replace(/<style>[\s\S]*?<\/style>/, '')), 'no internal figures');
+    // a full cover must still be signed and stamped on page 1: long scope (it is the title), six payment stages, stamp + signature images
+    const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+    ok(await call('PUT', 'brand/stamp', { data: PNG }), 'stamp'); ok(await call('PUT', 'brand/signature', { data: PNG }), 'signature');
+    const full = { ...common, contract_role: 'sub', attention: 'Eng. Fake Person – Project Manager', contract_basis: 'Re-measurable, unit rates', materials: 'All materials supplied by us unless stated otherwise',
+      scope: 'Supply and installation of interlocking pavers, kerbstones, sub-base, road base, and all associated earthworks, levelling, compaction and testing as per drawings and specifications provided by the consultant',
+      payment_terms: ['10%: Advance payment upon signing of the contract against an advance payment bank guarantee of equal value', '20%: Upon mobilisation of plant, equipment and manpower to site and approval of materials submittals',
+        '50%: Monthly progress payments against works certified by the consultant within 30 days of submission', '10%: Upon substantial completion and issue of the taking-over certificate',
+        '5%: Upon final handover of as-built drawings, warranties and authority approvals', '5%: Retention released at the end of the 12-month defects liability period'].join('\n') };
+    const qL = ok(await call('POST', 'quotes', full), 'full quote').id, long = await html(qL);
+    assert.match(long.t, /<h1 class="long">Quotation for Supply and installation/, 'a long title prints smaller'); assert.match(sub.t, /<h1>Quotation for Kerbstone/, 'a short one keeps the large title');
+    assert.match(long.t, /<div class="mid"><p class="lead">We are pleased to submit[^<]*<\/p><div class="tot">/, 'the submission sentence sits beside the totals box');
+    assert.match(long.t.split('<section class="bill">')[0], /<h3>Payment Terms<\/h3>[\s\S]*For &amp; On Behalf Of[\s\S]*class="stamp"/, 'signature and stamp after the payment terms, on the cover');
     ok(await call('PUT', 'quotes/' + q, { contract_role: 'main' }), 'switch to main');
     const mainHtml = await html(q); assert.equal(mainHtml.s, 200);
     assert.ok(!mainHtml.t.includes('tpl-sub') && !mainHtml.t.includes('TEST-LETTERHEAD') && mainHtml.t.includes('cv-band'), 'main contractor: the existing template');
+    assert.match(mainHtml.t, /<div class="cv-end"><p class="cv-intro">[^<]+<\/p><div class="cv-sign">/, 'main contractor cover: covering paragraph and signature side by side');
     // the existing template is untouched: same output as the main renderer gives (cover + bill of quantities)
     assert.equal(mainHtml.t, ctx.renderPage('quotes', q, ctx.db.prepare("SELECT id,username,role FROM users WHERE username='boss'").get(), false, new URLSearchParams()).html);
     ok(await call('PUT', 'quotes/' + q, { contract_role: 'sub' }), 'back to sub');
@@ -96,13 +109,27 @@ server.listen(0, async () => {
       for (let i = 0; i < 100; i++) { const r = await cdp('Runtime.evaluate', { expression: 'document.readyState === "complete" && document.fonts.status === "loaded"', returnByValue: true }); if (r.result.value) break; await new Promise(r => setTimeout(r, 100)); }
       const pdf = Buffer.from((await cdp('Page.printToPDF', { printBackground: true, preferCSSPageSize: true })).data, 'base64');
       if (process.env.QUOTE_PDF_OUT) fs.writeFileSync(process.env.QUOTE_PDF_OUT, pdf);
+      const B = require('./public/boqimport.js');
+      // the full quotation, in both templates: "For & On Behalf Of", the signer and the stamp are on page 1 (the cover), not alone on page 2
+      for (const role of ['sub', 'main']) {
+        ok(await call('PUT', 'quotes/' + qL, { contract_role: role }), 'role ' + role);
+        const url = `${base}doc/quotes/${qL}?r=${role}`; await cdp('Page.navigate', { url });
+        for (let i = 0; i < 100; i++) { const r = await cdp('Runtime.evaluate', { expression: `location.href === ${JSON.stringify(url)} && document.readyState === "complete" && document.fonts.status === "loaded"`, returnByValue: true }); if (r.result.value) break; await new Promise(r => setTimeout(r, 100)); }
+        const w = await B.pdfText(Buffer.from((await cdp('Page.printToPDF', { printBackground: true, preferCSSPageSize: true })).data, 'base64'));
+        const pageText = n => { const ls = new Map(); for (const x of w.filter(x => x.page === n)) { const k = Math.round(x.y); ls.set(k, [...(ls.get(k) || []), x]); } return [...ls.values()].map(l => l.sort((a, b) => a.x - b.x).map(x => x.text).join('')).join('\n').replace(/\s+/g, ''); };
+        const p1 = pageText(0), p2 = pageText(1);   // pdfText counts pages from 0
+        assert.match(p1, /For&?OnBehalfOf/i, `${role}: "For & On Behalf Of" on page 1`); assert.ok(p1.includes('FakeSigner'), `${role}: the signer on page 1`);
+        assert.ok(!/For&?OnBehalfOf/i.test(p2) && !p2.includes('FakeSigner'), `${role}: not on page 2`);
+        assert.ok(new Set(w.map(x => x.page)).size >= 2, `${role}: the bill of quantities follows on page 2+`);
+      }
       ws.close();
-      const B = require('./public/boqimport.js'), words = await B.pdfText(pdf), lines = new Map();
+      const words = await B.pdfText(pdf), lines = new Map();
       for (const w of words) { const k = `${w.page}:${Math.round(w.y)}`; lines.set(k, [...(lines.get(k) || []), w]); }
       const text = [...lines.values()].map(ws => ws.sort((a, b) => a.x - b.x).map(w => w.text).join('')).join('\n').replace(/\s+/g, '');
       for (const s of ['AED711,121.00', 'AED35,556.05', 'AED746,677.05', '711,121.00', '35,556.05', '746,677.05']) assert.ok(text.includes(s), 'the PDF shows ' + s);
       assert.equal((text.match(/Rateonly/g) || []).length, 2, 'two rate-only lines in the PDF');
       assert.ok(new Set(words.map(w => w.page)).size >= 2, 'cover + bill of quantities: 2+ pages'); assert.ok(text.includes('·Page2'), '"<ref> · Page 2" on the bill of quantities');
+      console.log('✔ the PDF (Chrome): a full cover (long scope, six payment stages) is signed and stamped on page 1 in both templates');
       console.log('✔ the PDF (Chrome): cover and bill of quantities on 2+ pages, "· Page 2" from page 2, totals exactly the quotation\'s, rate-only lines shown and not counted');
     }
     // ---- e-mails: the letterhead shows the company's (Settings), the signature the signer's own (profile), else the company's ----
