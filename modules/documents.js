@@ -30,6 +30,8 @@ module.exports = ctx => {
   ctx.DOC_TYPE_KEYS = DOC_TYPE_KEYS; ctx.normDocType = normDocType;
   const allowed = (role, entity, write) => !!ENTITIES[entity] && (role === 'admin' || ENTITIES[entity][write ? 1 : 0].includes(role));
   ctx.docAllowed = allowed;                                                  // (the same rule for Microsoft 365 copies of attachments)
+  // global search (modules/search.js): may this user see this document in the documents list?
+  ctx.docVisible = (me, r) => allowed(me.role, r.entity, false) && (!(r.entity === 'employee' && ctx.restricted && ctx.restricted.hide(me, r.entity_id)) || (!!r.doc_type && OA_SEES.includes(hrTarget(r.doc_type)[0])));
   return {
     async handle(req, res, url, [a, b, c], me) {
       if (a !== 'documents') return false;
