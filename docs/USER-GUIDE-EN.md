@@ -860,7 +860,7 @@ When you work for a main contractor the order is: **proforma → payment certifi
 ![The printed tax invoice](../public/guide/img/en/p2-tax-invoice.jpg)
 
 1. Legal name and TRN at the top; client with TRN, contract details and the PC.
-2. Bank details beside the totals, no signature lines.
+2. Bank details beside the totals; the company stamp under the totals, over the "Authorised signatory" line (also on credit notes).
 
 <!--/img-->
 
