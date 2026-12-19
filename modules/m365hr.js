@@ -116,10 +116,21 @@ module.exports = (ctx, h) => {
   // ---------- what goes into the employee's folder ----------
   // each: [entity, rows, employee of a row, date of a row (for the start date), sub-folder, file name, fingerprint, printed form]
   const ext = name => { const m = /\.([A-Za-z0-9]{1,8})$/.exec(String(name || '')); return m ? '.' + m[1].toLowerCase() : ''; };
+  // an attachment's file name: "<No> - <Type> - <date>.<ext>". Several attachments with the same type, day and extension would share that name and
+  // overwrite each other (only the last one visible, the others in its version history): the first (lowest ID) keeps the name, each other one
+  // adds its document number, "… (<id>).<ext>". Only such a group gets the name in its fingerprint, so a single file is never uploaded again.
+  const hrDocBase = (r, no) => `${no} - ${hrTarget(r.doc_type)[1]} - ${day(r.created) || 'undated'}`;
+  function hrDocFile(r, no) {
+    const key = hrDocBase(r, no) + ext(r.name);
+    const same = db.prepare("SELECT id, doc_type, name, created FROM documents WHERE entity='employee' AND entity_id=? AND COALESCE(substr(created,1,10),'')=?").all(r.entity_id, day(r.created))
+      .filter(x => hrDocBase(x, no) + ext(x.name) === key).map(x => x.id);
+    const shared = same.length > 1;
+    return { shared, name: `${hrDocBase(r, no)}${shared && r.id !== Math.min(...same) ? ` (${r.id})` : ''}${ext(r.name)}` };
+  }
   const SOURCES = {
     hr_doc: { rows: () => db.prepare("SELECT id, entity_id, doc_type, name, mime, size, created FROM documents WHERE entity='employee'").all(), get: id => db.prepare("SELECT id, entity_id, doc_type, name, mime, size, created FROM documents WHERE id=? AND entity='employee'").get(id),
       emp: r => r.entity_id, date: r => day(r.created), sub: r => hrTarget(r.doc_type)[0],
-      file: (r, no) => `${no} - ${hrTarget(r.doc_type)[1]} - ${day(r.created) || 'undated'}${ext(r.name)}`, fp: (r, no) => fpOf([r.id, r.entity_id, r.doc_type || null, r.size, r.mime, r.created, no]),
+      file: (r, no) => hrDocFile(r, no).name, fp: (r, no) => { const f = hrDocFile(r, no); return fpOf([r.id, r.entity_id, r.doc_type || null, r.size, r.mime, r.created, no, ...(f.shared ? [f.name] : [])]); },
       ok: r => r.size > 0 && r.size <= MAX_SESSION },
     hr_payslip: { rows: () => db.prepare("SELECT * FROM payroll WHERE status='final'").all(), get: id => db.prepare("SELECT * FROM payroll WHERE id=? AND status='final'").get(id),
       emp: r => r.employee_id, date: r => `${r.month}-31`, sub: () => HR_DOC_TYPES.payslip[0], file: (r, no) => `${no} - Payslip - ${r.month}.pdf`, render: 'payslips' },
