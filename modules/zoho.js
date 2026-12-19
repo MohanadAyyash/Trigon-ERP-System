@@ -332,11 +332,18 @@ module.exports = ctx => {
   async function pushPayment(cl, p, lk, run) {
     const r = rec('payment', p.id), label = `${p.kind === 'in' ? 'receipt' : 'payment'} ${p.reference || '#' + p.id}`;
     if (dry && r && r.zoho_id) { const d0 = payDoc(p, run.e); dry.vals.set('payment:' + p.id, { type: r.zoho_type, eff: { date: d0.date, total: d0.amount, lines: [[d0.amount, '', '']] } }); }
-    if (r && (['ok', 'skipped', 'included'].includes(r.status) || (['error', 'retrying'].includes(r.status) && r.zoho_id))) { note('payment', p.id, label, r.status === 'ok' || r.zoho_id ? 'unchanged' : 'skip', r.status === 'ok' || r.zoho_id ? 'already in Zoho' : r.error || r.status); return; }   // already in Zoho (a payment is never posted twice)
+    // "included" (part of a Zoho expense) is final only while its bill is a Zoho expense: once the bill is a (sundry-supplier) bill in
+    // Zoho, the payment is sent on its own
+    const billRow = p.bill_id ? rec('bill', p.bill_id) : null, inExpense = !!(billRow && billRow.zoho_id && ['expense', 'expense2'].includes(billRow.zoho_type));
+    if (r && r.status === 'included' && billRow && billRow.zoho_id && billRow.zoho_type === 'bill') { /* re-evaluated below */ }
+    else if (r && (['ok', 'skipped', 'included'].includes(r.status) || (['error', 'retrying'].includes(r.status) && r.zoho_id))) { note('payment', p.id, label, r.status === 'ok' || r.zoho_id ? 'unchanged' : 'skip', r.status === 'ok' || r.zoho_id ? 'already in Zoho' : r.error || r.status); return; }   // already in Zoho (a payment is never posted twice)
     if (p.method === 'cheque' && p.cheque_status === 'pending') { note('payment', p.id, label, 'skip', 'post-dated cheque — sent once it clears'); return; }   // post-dated cheque: sent once it clears
     const d = payDoc(p, run.e), skip = why => { note('payment', p.id, label, 'skip', why); mark('payment', p.id, null, null, 'skipped', why, null); run.skipped++; };
     if (p.method === 'offset') return skip('offset against another balance — record it in Zoho directly');
     const sundry = d.bill && !d.bill.party_id && (rec('bill', d.bill.id) || {}).zoho_type === 'bill';   // a bill without a supplier sent as a sundry-supplier bill
+    // part of the Zoho expense only when its bill really is a Zoho expense (a bill outside the range sent is not in Zoho at all: the
+    // payment waits for it instead of being marked "included" for good)
+    if (d.bill && !d.bill.party_id && !sundry && !inExpense && !dry) throw new Error('its bill is not in Zoho yet');
     if (d.bill && !d.bill.party_id && !sundry) { note('payment', p.id, label, 'skip', 'paid expense — part of the Zoho expense'); return void mark('payment', p.id, null, 'expense', 'included', 'paid expense — already in Zoho as an expense', null); }
     if (!d.inv && !d.bill) return skip('not linked to an invoice or bill — record it in Zoho directly');
     const docRec = rec(d.inv ? 'invoice' : 'bill', (d.inv || d.bill).id);

@@ -78,6 +78,32 @@ server.listen(0, async () => {
     const lk = ok(await call('POST', 'zoho/migrate-legacy', { dry_run: false }));
     assert.deepEqual(lk.plan.map(p => [p.bill_id, p.action]), [[b3, 'skip']]); assert.equal(row(b3).zoho_type, 'expense', 'closed period: left as it is');
     console.log('✔ dry run lists exactly what would change and calls nothing; a closed period is never touched');
+    // ---- a bill dated before the range sent, paid inside it (paid from the petty cash later): its payment is not marked "part of a
+    // Zoho expense" for good while the bill is not in Zoho; once the range covers the bill (a sundry-supplier bill), the payment follows
+    ctx.db.prepare("DELETE FROM settings WHERE key='lock_date'").run();
+    ok(await call('PUT', 'zoho/config', { start: '2026-11-20', start_v2: '' }));
+    ok(await call('POST', 'petty_custody/handover', { employee_id: E, date: '2026-11-22', amount: 500, method: 'cash' }));
+    const c4 = ok(await call('POST', 'expense_claims', { employee_id: E, date: '2026-11-15', description: 'Paint', amount: 900, vat_amount: 0, paid_from: 'custody' })).id;
+    ok(await call('POST', `expense_claims/${c4}/decide`, { status: 'approved', settle_later: true }));
+    const b4 = bill(c4), p4 = ctx.db.prepare('SELECT payment_id FROM expense_claims WHERE id=?').get(c4).payment_id;
+    ok(await call('POST', 'zoho/sync', {}));
+    const pr = () => ctx.db.prepare("SELECT * FROM zoho_sync WHERE kind='payment' AND local_id=?").get(p4);
+    assert.equal(row(b4), undefined, 'the bill is before the range: not sent');
+    assert.notEqual((pr() || {}).status, 'included', 'its payment is not marked as part of a Zoho expense: ' + JSON.stringify(pr()));
+    ok(await call('PUT', 'zoho/config', { start: '2026-11-01', start_v2: '2026-11-01' }));
+    ok(await call('POST', 'zoho/sync', {}));
+    const r4 = row(b4); assert.equal(r4.zoho_type, 'bill', 'now sent as a sundry-supplier bill');
+    assert.equal(pr().status, 'ok', 'and its payment follows it: ' + JSON.stringify(pr()));
+    assert.ok(zoho.T.vendorpayments.some(v => (v.bills || []).some(x => x.bill_id === r4.zoho_id)), 'the vendor payment is in Zoho');
+    // an old row marked "included" while its bill is now a Zoho bill (as left by earlier versions) is re-evaluated and sent
+    ok(await call('POST', 'petty_custody/handover', { employee_id: E, date: '2026-11-25', amount: 500, method: 'cash' }));
+    const c5 = ok(await call('POST', 'expense_claims', { employee_id: E, date: '2026-11-16', description: 'Brushes', amount: 300, vat_amount: 0, paid_from: 'custody' })).id;
+    ok(await call('POST', `expense_claims/${c5}/decide`, { status: 'approved', settle_later: true }));
+    const p5 = ctx.db.prepare('SELECT payment_id FROM expense_claims WHERE id=?').get(c5).payment_id;
+    ctx.db.prepare("INSERT INTO zoho_sync(kind,local_id,status,error,zoho_type) VALUES('payment',?,'included','paid expense — already in Zoho as an expense','expense')").run(p5);
+    ok(await call('POST', 'zoho/sync', {}));
+    assert.equal(ctx.db.prepare("SELECT status FROM zoho_sync WHERE kind='payment' AND local_id=?").get(p5).status, 'ok', 'a stale "included" row is re-evaluated once its bill is a Zoho bill');
+    console.log('✔ a payment whose bill is not in Zoho yet waits for it (never "included" for good); a stale "included" row is sent once its bill is a Zoho bill');
     console.log('ZOHO LEGACY EXPENSE TESTS PASSED');
   } catch (e) { console.error('FAIL', e); process.exitCode = 1; }
   finally { server.close(); zoho.srv.close(); setTimeout(() => process.exit(process.exitCode || 0), 100); }
