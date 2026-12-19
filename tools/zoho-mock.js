@@ -48,8 +48,11 @@ function mockZoho() {
     if (p[0] === 'organizations') return { organizations: [{ organization_id: ORG, name: 'Trigon Civil Road Contracting', currency_code: 'AED' }] };
     if (q.get('organization_id') !== ORG) throw err(400, 6041, 'Invalid value passed for organization_id');
     if (p[0] === 'settings' && p[1] === 'taxes') return { taxes: T.taxes };
-    if (p[0] === 'bankaccounts' || (p[0] === 'chartofaccounts' && p.length === 1 && method === 'GET'))
-      return { [p[0]]: q.get('filter_by') === 'AccountType.Active' ? T[p[0]].filter(a => a.is_active !== false) : T[p[0]] };
+    // like the real Zoho Books: the chart of accounts also lists the bank and cash accounts (the same ids as /bankaccounts)
+    if (p[0] === 'bankaccounts' || (p[0] === 'chartofaccounts' && p.length === 1 && method === 'GET')) {
+      const list = p[0] === 'chartofaccounts' ? [...T.chartofaccounts, ...T.bankaccounts.filter(b => !T.chartofaccounts.some(a => a.account_id === b.account_id))] : T[p[0]];
+      return { [p[0]]: q.get('filter_by') === 'AccountType.Active' ? list.filter(a => a.is_active !== false) : list };
+    }
     // like the real Zoho Books: /chartofaccounts/accounttransactions answers "success" with no transactions; the account's ledger is
     // /chartofaccounts/transactions, and its date filter applies only when date_start and date_end are given together
     if (p[0] === 'chartofaccounts' && p[1] === 'accounttransactions' && method === 'GET') return { transactions: [], page_context: { page: 1, per_page: 200, has_more_page: false } };
