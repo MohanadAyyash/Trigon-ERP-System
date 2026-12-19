@@ -303,7 +303,9 @@ module.exports = ctx => {
     guardPeriod(vals.date, label);
     let id = null;
     let hitStatus = '';
-    if (find) { const hit = ((await cl.get(t.path, find))[t.key + 's'] || []).find(x => x[t.num] === vals[t.num]); if (hit) { id = hit[t.id]; hitStatus = hit.status; } }
+    // a contact that is still to be created has a stand-in id in a dry run (DRY-…): nothing can exist in Zoho under it, and Zoho
+    // refuses a list filtered by an id it does not know ("Invalid value passed for vendor_id"), so the lookup is not made
+    if (find && !Object.values(find).some(v => /^DRY-/.test(String(v)))) { const hit = ((await cl.get(t.path, find))[t.key + 's'] || []).find(x => x[t.num] === vals[t.num]); if (hit) { id = hit[t.id]; hitStatus = hit.status; } }
     else if (r && r.pending_create && vals.reference_number) {                          // an earlier create may have reached Zoho: look for it
       const hits = ((await cl.get(t.path, { reference_number: vals.reference_number }))[t.key + 's'] || []).filter(x => x.reference_number === vals.reference_number && x.date === vals.date);
       if (hits.length > 1) throw blocked('POSSIBLE_DUPLICATE', `${hits.length} ${t.key}s with reference ${vals.reference_number} on ${vals.date} in Zoho — check them`);
