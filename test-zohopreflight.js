@@ -64,6 +64,10 @@ server.listen(0, async () => {
     ok(await call('PUT', 'zoho/mapping', { kind: 'account', local_key: 'acct:2400', zoho_id: '3004' }));
     ok(await call('PUT', 'zoho/mapping', { kind: 'account', local_key: 'acct:1050', zoho_id: '9999999' }));
     zoho.T.bankaccounts.push({ account_id: '2003', account_name: 'Site Cash Box', account_type: 'cash', is_active: true });   // a second cash account: 1020 is no longer obvious
+    // a supplier not yet in Zoho, with a bill: in the dry run the supplier would be created, so its bill cannot be in Zoho yet —
+    // it is not looked up under the supplier's stand-in id (the real Zoho refuses that: "Invalid value passed for vendor_id")
+    const sup = ok(await call('POST', 'parties', { type: 'supplier', name: 'New Supplier Test' })).id;
+    ok(await call('POST', 'bills', { party_id: sup, date: '2026-11-25', amount: 200, vat_amount: 10, category: 'materials', reference: 'NS-BILL-1', project_id: A }));
     // ---- the preflight: only GET requests reach the Books API, nothing changes in our send log either
     const logBefore = JSON.stringify(ctx.db.prepare('SELECT * FROM zoho_sync ORDER BY id').all()), mapBefore = JSON.stringify(ctx.db.prepare('SELECT * FROM zoho_map').all());
     const callsBefore = zoho.calls.length, rowsBefore = JSON.stringify(zoho.T);
@@ -90,6 +94,9 @@ server.listen(0, async () => {
     assert.equal(item('invoice', inv1).action, 'conflict'); assert.match(item('invoice', inv1).why, /after it was paid in Zoho/);
     assert.ok(pf.conflicts.some(i => i.ref === n3) && pf.conflicts.some(i => i.ref === inv1), 'conflicts and possible duplicates listed together');
     assert.equal(item('contact', 'Emaar Test').action, 'unchanged', 'the client is already in Zoho');
+    assert.equal(item('contact', 'New Supplier Test').action, 'create', 'a supplier not yet in Zoho would be created');
+    assert.equal(item('bill', 'NS-BILL-1').action, 'create', "its bill would be created, not looked up under the supplier's stand-in id");
+    assert.ok(!d.errors.some(e => /Invalid value passed for vendor_id/.test(e)), 'no error for the bill of a supplier still to be created: ' + d.errors.join(' | '));
     assert.ok(pf.items.some(i => i.kind === 'jv_advance' && i.action === 'unchanged'), 'the advance journal was sent before: left alone');
     assert.equal(pf.items.find(i => i.kind === 'payment' && i.local_id === rcpt).action, 'remove', 'a receipt deleted here would be removed from Zoho');
     const ch = pf.items.filter(i => i.kind === 'payment' && i.local_id === rc2).map(i => i.action); assert.deepEqual(ch, ['remove', 'create'], 'a changed receipt: removed and sent again');

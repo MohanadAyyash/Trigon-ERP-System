@@ -99,6 +99,8 @@ function mockZoho() {
       const row = { payment_id: id(), ...body }; tb.push(row); return { [inbound ? 'payment' : 'vendorpayment']: row };
     }
     if (method === 'GET' && p.length === 1) {
+      // like the real Zoho Books: filtering a list by a contact id that does not exist is refused, not answered with an empty list
+      for (const k of ['vendor_id', 'customer_id']) if (q.has(k) && p[0] !== 'contacts' && !T.contacts.some(c => String(c.contact_id) === q.get(k))) throw err(400, 2, `Invalid value passed for ${k}`);
       let rows = tb;
       for (const [k, v] of q) if (k !== 'organization_id') rows = rows.filter(r => String(r[k]) === v);
       return { [p[0]]: rows };
