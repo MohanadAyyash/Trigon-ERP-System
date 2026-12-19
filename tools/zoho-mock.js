@@ -50,8 +50,11 @@ function mockZoho() {
     if (p[0] === 'settings' && p[1] === 'taxes') return { taxes: T.taxes };
     if (p[0] === 'bankaccounts' || (p[0] === 'chartofaccounts' && p.length === 1 && method === 'GET'))
       return { [p[0]]: q.get('filter_by') === 'AccountType.Active' ? T[p[0]].filter(a => a.is_active !== false) : T[p[0]] };
-    if (p[0] === 'chartofaccounts' && p[1] === 'accounttransactions' && method === 'GET') {   // "list of transactions for an account" — only posted documents
-      const from = q.get('date_start') || '0000', to = q.get('date_end') || '9999', per = +q.get('per_page') || 200, page = +q.get('page') || 1;
+    // like the real Zoho Books: /chartofaccounts/accounttransactions answers "success" with no transactions; the account's ledger is
+    // /chartofaccounts/transactions, and its date filter applies only when date_start and date_end are given together
+    if (p[0] === 'chartofaccounts' && p[1] === 'accounttransactions' && method === 'GET') return { transactions: [], page_context: { page: 1, per_page: 200, has_more_page: false } };
+    if (p[0] === 'chartofaccounts' && p[1] === 'transactions' && method === 'GET') {   // "list of transactions for an account" — only posted documents
+      const both = q.get('date_start') && q.get('date_end'), from = both ? q.get('date_start') : '0000', to = both ? q.get('date_end') : '9999', per = +q.get('per_page') || 200, page = +q.get('page') || 1;
       const rows = postings().filter(x => x.account_id === q.get('account_id') && x.transaction_date >= from && x.transaction_date <= to);
       return { transactions: rows.slice((page - 1) * per, page * per), page_context: { page, per_page: per, has_more_page: rows.length > page * per } };
     }

@@ -183,7 +183,7 @@ module.exports = ctx => {
     for (const r of rows.filter(x => x.reason === 'NAME_IN_USE' && x.zoho)) {
       let one = null; try { const g = await cl.get('/chartofaccounts/' + r.zoho.id); one = (g && g.chart_of_account) || g; } catch { one = null; }
       let used = one && one.is_involved_in_transaction != null ? !!one.is_involved_in_transaction : null;
-      if (used == null) try { used = ((await cl.get('/chartofaccounts/accounttransactions', { account_id: r.zoho.id, per_page: 1 })).transactions || []).length > 0; } catch { used = 'unknown'; }
+      if (used == null) try { used = ((await cl.get('/chartofaccounts/transactions', { account_id: r.zoho.id, per_page: 1 })).transactions || []).length > 0; } catch { used = 'unknown'; }
       const a = one || byId.get(r.zoho.id) || {};
       // which Trigon mapping already owns this Zoho account (read only): its key, how it was made, and the audit trail of the mapping screen
       const owners = db.prepare("SELECT * FROM zoho_map WHERE zoho_id=? AND NOT (kind='account' AND local_key=?)").all(String(a.account_id || r.zoho.id), r.key).map(m => {
@@ -443,7 +443,8 @@ module.exports = ctx => {
   async function zohoMovements(cl, zid, from, cutoff, ours) {
     let sum = 0, only = 0; const list = [];
     for (let page = 1; page <= 50; page++) {
-      const r = await cl.get('/chartofaccounts/accounttransactions', { account_id: zid, ...(from ? { date_start: from } : {}), date_end: cutoff, page, per_page: 200 }), tx = r.transactions || [];
+      // the account's ledger in Zoho; its date filter works only with both dates (a cutoff alone is ignored), so a balance starts at 2000-01-01
+      const r = await cl.get('/chartofaccounts/transactions', { account_id: zid, date_start: from || '2000-01-01', date_end: cutoff, page, per_page: 200 }), tx = r.transactions || [];
       for (const t of tx) { const v = round((+t.debit_amount || 0) - (+t.credit_amount || 0)); sum = round(sum + v);
         if (!ours.has(String(t.transaction_id))) { only = round(only + v); list.push({ zoho_account: zid, date: t.transaction_date || t.date, type: t.transaction_type, id: String(t.transaction_id || ''), ref: t.reference_number || t.entry_number || '', amount: v }); } }
       if (tx.length < 200 && !(r.page_context && r.page_context.has_more_page)) break;
