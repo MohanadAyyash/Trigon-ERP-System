@@ -21,7 +21,7 @@ function mockZoho() {
   const vatFields = body => { if (!T.taxes.length) for (const k of ['tax_treatment', 'tax_reg_no']) if (body[k] !== undefined) throw err(400, 2, `Invalid Element ${k}`); };
   const total = d => Math.round((d.line_items || []).reduce((s, l) => { const t = T.taxes.find(x => x.tax_id === l.tax_id); return s + l.quantity * l.rate * (1 + (t ? t.tax_percentage : 0) / 100); }, 0) * 100) / 100;
   const err = (status, code, message) => Object.assign(new Error(message), { status, code });
-  const state = { down: false, failPost: 0, failDelete: 0, failNth: 0, lostPost: 0, failPath: '', tamperJournal: 0, tamperAccount: '' };   // tamper*: Zoho stores something else than it was sent                                                     // outage: every Books request answers 503
+  const state = { down: false, failPost: 0, failDelete: 0, failNth: 0, lostPost: 0, failPath: '', tamperJournal: 0, tamperAccount: '', vatFrom: '' };   // tamper*: Zoho stores something else than it was sent                                                     // outage: every Books request answers 503
   // the ledger postings of what is in the mock (as Zoho would post them): drafts and void documents post nothing
   const acctOf = type => (T.chartofaccounts.find(a => a.account_type === type) || {}).account_id || type.toUpperCase();
   function postings() {
@@ -98,6 +98,9 @@ function mockZoho() {
       }
       const row = { payment_id: id(), ...body }; tb.push(row); return { [inbound ? 'payment' : 'vendorpayment']: row };
     }
+    // like the real Zoho Books (UAE): a place of supply is refused on a document dated before the organisation's first VAT period
+    if (state.vatFrom && ['invoices', 'creditnotes', 'bills', 'expenses'].includes(p[0]) && (method === 'POST' || method === 'PUT') && p.length <= 2 && body && body.place_of_supply && String(body.date || '') < state.vatFrom)
+      throw err(400, 3001, 'Place of supply can be specified only for transactions within tax period.');
     if (method === 'GET' && p.length === 1) {
       // like the real Zoho Books: filtering a list by a contact id that does not exist is refused, not answered with an empty list
       for (const k of ['vendor_id', 'customer_id']) if (q.has(k) && p[0] !== 'contacts' && !T.contacts.some(c => String(c.contact_id) === q.get(k))) throw err(400, 2, `Invalid value passed for ${k}`);
