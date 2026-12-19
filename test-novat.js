@@ -41,6 +41,17 @@ server.listen(0, async () => {
     assert.match(r2.message, /GR-1 carries VAT 15\.00 but Zoho Books has no 5% VAT tax — set up UAE VAT in Zoho first/, 'registered: a VAT bill waits for UAE VAT in Zoho');
     assert.ok(!zoho.T.bills.some(b => b.bill_number === 'GR-1'), 'nothing sent, so the VAT is not lost in the cost'); void b2;
     console.log('✔ VAT-registered, Zoho without VAT: a bill with VAT is not sent with the VAT in its cost — it waits with "set up UAE VAT in Zoho first"');
+    // UAE VAT set up in Zoho from 2026-12-01: a document dated before that first VAT period may not carry a place of supply (Zoho refuses
+    // it and creates nothing) — it is sent without one; documents inside the VAT period keep it
+    zoho.T.taxes.push({ tax_id: '1001', tax_name: 'Standard Rate', tax_percentage: 5, tax_type: 'tax' }); zoho.state.vatFrom = '2026-12-01';
+    ok(await call('POST', 'bills', { date: '2026-11-20', party_id: sup2, project_id: p, category: 'materials', description: 'Cement (before VAT registration)', amount: 105, vat_amount: 0, reference: 'PRE-1' }));
+    ok(await call('POST', 'bills', { date: '2026-12-05', party_id: sup2, project_id: p, category: 'materials', description: 'Steel', amount: 400, vat_amount: 20, reference: 'IN-1' }));
+    const r3 = ok(await call('POST', 'zoho/sync', { from: '2026-11-01', to: '2026-12-31' }));
+    assert.ok(!/place of supply/i.test(r3.message || ''), 'no place-of-supply error: ' + r3.message);
+    const pre = zoho.T.bills.find(b => b.bill_number === 'PRE-1'), inVat = zoho.T.bills.find(b => b.bill_number === 'IN-1');
+    assert.ok(pre, 'the bill dated before the first VAT period was sent'); assert.equal(pre.place_of_supply, undefined, 'without a place of supply');
+    assert.ok(inVat && inVat.place_of_supply, 'a bill inside the VAT period keeps its place of supply');
+    console.log('✔ documents dated before Zoho\'s first VAT period are sent without a place of supply; those inside it keep it');
     console.log('NO-VAT TESTS PASSED');
   } catch (e) { console.error('FAIL', e); process.exitCode = 1; }
   finally { server.close(); zoho.srv.close(); setTimeout(() => process.exit(process.exitCode || 0), 100); }

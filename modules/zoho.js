@@ -275,6 +275,12 @@ module.exports = ctx => {
     if (res !== 'MATCH') throw blocked('VERIFY_MISMATCH', `read back from Zoho: ${res.toLowerCase().replace('_', ' ')} — check it in Zoho`);
     db.prepare('UPDATE zoho_sync SET verified_at=? WHERE kind=? AND local_id=?').run(now(), kind, localId);
   }
+  // a document dated before the organisation's first VAT period (before its VAT registration): Zoho refuses a place of supply on it
+  // ("Place of supply can be specified only for transactions within tax period") and nothing is created, so it is sent once more without it
+  async function withoutPosBeforeVat(vals, send) {
+    try { return await send(); }
+    catch (e) { if (!vals.place_of_supply || !/place of supply can be specified only for transactions within tax period/i.test(e.message)) throw e; delete vals.place_of_supply; return send(); }
+  }
   async function pushDoc(cl, kind, localId, type, vals, { voided, find, label }, run) {
     const t = DOC[type], h = hashOf(vals), r = rec(kind, localId), q = t.num ? { ignore_auto_number_generation: 'true' } : undefined, lk = run.lk, eff = sentEff(type, vals, lk);
     if (dry) dry.vals.set(kind + ':' + localId, { type, eff });
@@ -294,7 +300,7 @@ module.exports = ctx => {
       if (cur && !LOCKED.includes(cur.status)) {
         guardPeriod(r.doc_date, label); guardPeriod(vals.date, label);
         if (modifiedInZoho(r, type, cur, lk)) { note(kind, localId, label, 'conflict', 'changed in Zoho after Trigon sent it — not overwritten'); throw blocked('ZOHO_MODIFIED', `${label} was changed in Zoho after Trigon sent it — not overwritten (review it in Zoho, then retry)`); }
-        await cl.put(`${t.path}/${r.zoho_id}`, vals, q); note(kind, localId, label, 'update', `changed here; ${cur.status} in Zoho`); mark(kind, localId, r.zoho_id, type, 'ok', null, h, { date: vals.date, eff }); run.updated++;
+        await withoutPosBeforeVat(vals, () => cl.put(`${t.path}/${r.zoho_id}`, vals, q)); note(kind, localId, label, 'update', `changed here; ${cur.status} in Zoho`); mark(kind, localId, r.zoho_id, type, 'ok', null, h, { date: vals.date, eff }); run.updated++;
         return verifySent(cl, kind, localId, type, t.path, t.key, r.zoho_id, eff, lk);
       }
       if (cur) { note(kind, localId, label, 'conflict', `edited here after it was ${cur.status} in Zoho — correct it in Zoho or issue a credit note`); if (r.status !== 'changed') { mark(kind, localId, r.zoho_id, type, 'changed', 'edited here after it was paid in Zoho — correct it in Zoho or issue a credit note', null); run.failed++; } return; }
@@ -315,7 +321,7 @@ module.exports = ctx => {
     note(kind, localId, label, id ? 'link' : 'create', id ? `${vals[t.num] || vals.reference_number} already exists in Zoho but is not in the send log — it would be linked, not created again (check that it is the same document)` : again ? 'deleted in Zoho — would be sent again' : '');
     if (!id) {
       pendingCreate(kind, localId, type, vals.date);
-      id = (await cl.post(t.path, vals, q))[t.key][t.id];
+      id = (await withoutPosBeforeVat(vals, () => cl.post(t.path, vals, q)))[t.key][t.id];
       mark(kind, localId, id, type, 'ok', null, h, { date: vals.date, eff });           // the Zoho id is kept at once
       if (t.post && cfg().post === '1') await cl.post(`${t.path}/${id}/status/${t.post}`);
     }
