@@ -42,7 +42,7 @@ PAGES.zoho = async () => {
     <div class="f"><label>${tr('الإرسال التلقائي اليومي الساعة', 'Automatic daily send at hour')}</label><input id="z-hour" type="number" min="0" max="23" value="${esc(c.hour || '23')}"></div></div>
     ${chk('z-en', on, tr('تفعيل الربط', 'Enable the link'))}${chk('z-auto', c.auto === '1', tr('إرسال تلقائي كل يوم', 'Send automatically every day'))}
     ${chk('z-post', c.post === '1', tr('اعتماد الفواتير (Sent) وفواتير الموردين (Open) في Zoho مباشرة — بدون ذلك تصل كمسودات يراجعها المحاسب', 'Mark invoices as Sent and bills as Open in Zoho right away — otherwise they arrive as drafts for the accountant to review'))}
-    <div class="bar" style="margin-top:12px"><button class="btn" id="z-save">${tr('حفظ', 'Save')}</button>${connected ? `<button class="btn sec" id="z-test">${tr('اختبار الاتصال', 'Test connection')}</button>` : ''}</div><div id="z-res"></div>`
+    <div class="bar" style="margin-top:12px"><button class="btn" id="z-save">${tr('حفظ', 'Save')}</button>${connected ? `<button class="btn sec" id="z-test">${tr('اختبار الاتصال', 'Test connection')}</button>` : ''}${connected && admin && c.start_v2 ? `<button class="btn sec" id="z-legacy">${tr('تطبيق القواعد الجديدة على المصروفات المرسلة سابقاً', 'Apply the new rules to expenses sent the old way')}</button>` : ''}</div><div id="z-res"></div>`
     : `<p class="muted">${connected ? `${tr('مرتبط', 'Connected')} — ${esc(c.org_name || '')}` : tr('لم يُضبط بعد — يضبطه مدير النظام', 'Not set up yet — an administrator sets it up')}</p>`}</div>`
   : `<div class="card"><p>${tr('الإرسال المباشر إلى Zoho يعمل من نسخة الخادم فقط. في هذه النسخة استخدم ملفات الاستيراد أدناه.', 'Sending straight to Zoho works on the server edition only. In this edition use the import files below.')}</p></div>`}
 
@@ -88,6 +88,15 @@ PAGES.zoho = async () => {
     toast(r.org ? `${tr('تم الربط مع', 'Connected to')} ${r.org_name}` : tr('تم الربط — اختر المؤسسة', 'Connected — choose the organisation')); render();
   });
   if ($('#z-disc')) $('#z-disc').onclick = guard(async () => { if (!confirm(tr('فصل الربط مع Zoho؟ سيتوقف الإرسال حتى تربط من جديد.', 'Disconnect from Zoho? Sending stops until you connect again.'))) return; await api('POST', 'zoho/disconnect'); render(); });
+  if ($('#z-legacy')) $('#z-legacy').onclick = guard(async () => {
+    const d = await api('POST', 'zoho/migrate-legacy', {}), act = d.plan.filter(p => p.action !== 'skip');
+    if (!act.length) return toast(tr('لا توجد مصروفات قديمة تحتاج تعديلاً', 'No old-way expenses to change'));
+    const n = a => d.plan.filter(p => p.action === a).length;
+    if (!confirm(tr(`${n('update')} مصروف يُعدّل في Zoho ليُدفع من نفس حساب تريجون، و${n('resend')} يُحذف ويُرسل من جديد كفاتورة مع دفعتها${n('skip') ? `، و${n('skip')} في فترة مقفلة لا يُلمس` : ''}. متابعة؟`,
+      `${n('update')} expense(s) updated in Zoho to be paid through Trigon's account, ${n('resend')} deleted and sent again as a bill with its payment${n('skip') ? `, ${n('skip')} in a closed period left alone` : ''}. Continue?`))) return;
+    await api('POST', 'zoho/migrate-legacy', { dry_run: false });
+    const r = await api('POST', 'zoho/sync', {}); toast(`${tr('أُرسل', 'Sent')} ${r.sent} · ${tr('حُدّث', 'updated')} ${r.updated} · ${tr('فشل', 'failed')} ${r.failed}`); render();
+  });
   $('#z-save').onclick = guard(async () => {
     await api('PUT', 'zoho/config', { start: $('#z-start').value, start_v2: $('#z-start2') ? $('#z-start2').value : undefined, hour: $('#z-hour').value, enabled: $('#z-en').checked ? '1' : '0', auto: $('#z-auto').checked ? '1' : '0', post: $('#z-post').checked ? '1' : '0', ...($('#z-org') ? { org: $('#z-org').value } : {}) });
     toast(tr('تم الحفظ', 'Saved')); render();
