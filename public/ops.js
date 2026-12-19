@@ -15,11 +15,13 @@ const size = n => (n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, 
 const DOC_KINDS = [['drawing', 'مخطط', 'Drawing'], ['delivery_note', 'سند تسليم', 'Delivery Note'], ['supplier_invoice', 'فاتورة مورد', 'Supplier Invoice'], ['contract', 'عقد', 'Contract'],
   ['rfi', 'RFI', 'RFI'], ['submittal', 'تقديم فني', 'Submittal'], ['hse', 'HSE', 'HSE'], ['site_photo', 'صورة موقع', 'Site Photo'], ['other', 'أخرى', 'Other']];
 // an employee's papers have the HR types (same keys as lib/hrdocs.js): each decides the sub-folder in the employee's HR folder
-const HR_KINDS = [['passport', 'جواز سفر', 'Passport'], ['residence_visa', 'إقامة', 'Residence Visa'], ['emirates_id', 'هوية إماراتية', 'Emirates ID'], ['labour_card', 'بطاقة عمل', 'Labour Card'], ['photo', 'صورة شخصية', 'Photo'],
+const HR_KINDS = [['passport', 'جواز سفر', 'Passport'], ['residence_visa', 'إقامة', 'Residence Visa'], ['emirates_id', 'هوية إماراتية', 'Emirates ID'], ['labour_card', 'بطاقة عمل', 'Labour Card'], ['entry_permit', 'تصريح دخول', 'Entry Permit'], ['driving_licence', 'رخصة قيادة', 'Driving Licence'], ['photo', 'صورة شخصية', 'Photo'],
   ['offer_letter', 'عرض عمل', 'Offer Letter'], ['mohre_contract', 'عقد وزارة الموارد البشرية', 'MOHRE Contract'], ['internal_contract', 'عقد داخلي', 'Internal Contract'], ['contract_addendum', 'ملحق عقد', 'Contract Addendum'],
-  ['medical', 'فحص طبي', 'Medical'], ['insurance', 'تأمين صحي', 'Insurance'], ['leave', 'إجازة', 'Leave'], ['payslip', 'قسيمة راتب', 'Payslip'], ['salary_certificate', 'شهادة راتب', 'Salary Certificate'],
-  ['noc', 'عدم ممانعة', 'NOC'], ['letter', 'خطاب', 'Letter'], ['warning', 'إنذار', 'Warning'], ['training', 'تدريب', 'Training'], ['hse', 'سلامة HSE', 'HSE'],
-  ['resignation', 'استقالة', 'Resignation'], ['clearance', 'إخلاء طرف', 'Clearance'], ['final_settlement', 'مخالصة نهائية', 'Final Settlement'], ['other', 'أخرى', 'Other']];
+  ['cv', 'سيرة ذاتية', 'CV'], ['education_certificate', 'شهادة دراسية', 'Education Certificate'], ['good_conduct', 'شهادة حسن سيرة وسلوك', 'Good Conduct Certificate'],
+  ['medical', 'فحص طبي', 'Medical'], ['insurance', 'تأمين صحي', 'Insurance'], ['iloe', 'تأمين ضد التعطل (ILOE)', 'ILOE'], ['leave', 'إجازة', 'Leave'], ['payslip', 'قسيمة راتب', 'Payslip'], ['salary_certificate', 'شهادة راتب', 'Salary Certificate'],
+  ['noc', 'عدم ممانعة', 'NOC'], ['employment_certificate', 'شهادة عمل', 'Employment Certificate'], ['experience_certificate', 'شهادة خبرة', 'Experience Certificate'], ['letter', 'خطاب', 'Letter'],
+  ['warning', 'إنذار', 'Warning'], ['disciplinary', 'إجراء تأديبي', 'Disciplinary'], ['training', 'تدريب', 'Training'], ['hse', 'سلامة HSE', 'HSE'],
+  ['resignation', 'استقالة', 'Resignation'], ['clearance', 'إخلاء طرف', 'Clearance'], ['final_settlement', 'مخالصة نهائية', 'Final Settlement'], ['termination', 'إنهاء خدمة', 'Termination'], ['visa_cancellation', 'إلغاء إقامة', 'Visa Cancellation'], ['other', 'أخرى', 'Other']];
 const kindsOf = entity => entity === 'employee' ? HR_KINDS : DOC_KINDS;
 const docKindLabel = (k, entity) => { const x = kindsOf(entity).find(d => d[0] === k); return x ? tr(x[1], x[2]) : ''; };
 const SYNCED_ENTITIES = ['project', 'party', 'purchase_order', 'subcontract', 'bill', 'invoice', 'client_pc'];   // attachments that can go to SharePoint

@@ -1274,7 +1274,7 @@ Menu: **Employees**.
 <!--/img-->
 
 ### 18.2 After saving — open the employee again
-- **Attached documents**: upload passport, visa, Emirates ID, contract… with expiry dates. Choose the **Document type** (Passport, Emirates ID, MOHRE Contract, Medical, Warning…): it decides the employee's sub-folder in SharePoint.
+- **Attached documents**: upload passport, visa, Emirates ID, contract… with expiry dates. Choose the **Document type**: it decides the employee's sub-folder in SharePoint. The types: identity (Passport, Residence Visa, Emirates ID, Labour Card, Entry Permit, Driving Licence, Photo) → 01 Identity; contracts and hiring (Offer Letter, MOHRE Contract, Internal Contract, Contract Addendum, CV, Education Certificate, Good Conduct Certificate) → 02 Contracts; Medical, Insurance, ILOE → 03; Leave → 04; Payslip → 05; Salary Certificate, NOC, Employment Certificate, Experience Certificate, Letter → 06; Warning, Disciplinary → 07; Training, HSE → 08; Resignation, Termination, Visa Cancellation, Clearance, Final Settlement → 09; Other → 99.
 - **Microsoft 365 · Employee file** (when the administrator has switched on the HR library): shows whether the employee's papers are *Saved*, *Queued* or *Not saved* with the reason. Members of the TRIGON HR group also see **Open folder**.
 - **Employee portal account**: type **Username** and **Password (6+ chars)** → **Create account**. (Or **Reset password** if it exists.)
 - **Onboarding & offboarding** → **Start onboarding**: tick the 12 steps as they are done (work permit and MOHRE contract, medical, Emirates ID, health insurance, ILOE, WPS salary account, safety induction…).
