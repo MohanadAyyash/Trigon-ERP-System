@@ -32,6 +32,15 @@ server.listen(0, async () => {
     assert.ok(!zoho.T.invoices[0].line_items[0].tax_id, 'invoice sent without tax'); assert.equal(zoho.T.invoices[0].total, 1000);
     assert.equal(zoho.T.bills[0].line_items[0].rate, 210, 'supplier VAT included in the cost'); assert.ok(!zoho.T.bills[0].line_items[0].tax_id);
     console.log('✔ not VAT-registered: invoice 0% VAT titled "Invoice"; Zoho without VAT: invoice sent untaxed, supplier VAT 10 added to the cost (210)');
+    // a VAT-registered company whose Zoho has no 5% tax: the bill is NOT sent with its VAT folded into the cost (the input VAT would be lost
+    // without anyone noticing); it fails with a clear message, like an invoice does, and goes once UAE VAT is set up in Zoho
+    ok(await call('PUT', 'settings', { vat_registered: '1', trn: '100123456700003' }));
+    const sup2 = ok(await call('POST', 'parties', { type: 'supplier', name: 'Registered Supplier', trn: '100000000000003' })).id;
+    const b2 = ok(await call('POST', 'bills', { date: '2026-11-07', party_id: sup2, project_id: p, category: 'materials', description: 'Gravel', amount: 300, vat_amount: 15, reference: 'GR-1' })).id;
+    const r2 = ok(await call('POST', 'zoho/sync', { from: '2026-11-01', to: '2026-12-31' }));
+    assert.match(r2.message, /GR-1 carries VAT 15\.00 but Zoho Books has no 5% VAT tax — set up UAE VAT in Zoho first/, 'registered: a VAT bill waits for UAE VAT in Zoho');
+    assert.ok(!zoho.T.bills.some(b => b.bill_number === 'GR-1'), 'nothing sent, so the VAT is not lost in the cost'); void b2;
+    console.log('✔ VAT-registered, Zoho without VAT: a bill with VAT is not sent with the VAT in its cost — it waits with "set up UAE VAT in Zoho first"');
     console.log('NO-VAT TESTS PASSED');
   } catch (e) { console.error('FAIL', e); process.exitCode = 1; }
   finally { server.close(); zoho.srv.close(); setTimeout(() => process.exit(process.exitCode || 0), 100); }
