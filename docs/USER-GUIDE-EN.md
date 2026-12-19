@@ -1680,6 +1680,7 @@ Menu: **Zoho Books link** (administrator / accountant). Full details in [ZOHO.md
    - The account table lists every Trigon account the send uses and the Zoho account it goes to (mapped, automatic, or **not mapped** — map those before sending).
 2. Daily transactions report: what was invoiced, billed, received and paid each day.
 3. **New types sent from** (administrator): from this date the send also covers office petty cash and employees' petty cash, expense claims and their reimbursement, partner movements (each partner on his own Zoho accounts), depreciation and assets, salaries paid by payment date, and payments through the same account as Trigon's ledger. Nothing dated before it is sent, and what was already sent stays as it was. Empty = not sent. Map the accounts the preflight lists as missing first.
+   - **Apply the new rules to expenses sent the old way** (administrator, once the date is set): expenses without a supplier sent before were paid in Zoho from the first cash or bank account. The button first shows what would change; after you confirm, an expense paid in full on its own date is updated in Zoho to be paid through Trigon's account (custody, petty cash…), and the others are deleted and sent again as a sundry-supplier bill with its payment. Nothing in a closed period is touched.
 
 <!--/img-->
 

@@ -669,6 +669,39 @@ module.exports = ctx => {
   }
 
   let running = null;
+  // ---------- expenses sent the old way (before "new types sent from" existed), brought onto the new rules ----------
+  // An expense without a supplier sent before the new rules was paid in Zoho from the first cash / bank account (not from the
+  // account that paid it in Trigon: petty cash 1010, employee custody 1030, 2260, a partner…) and billDoc keeps it that way
+  // ("history is not rewritten"). When the administrator explicitly asks for it, the ones dated on / after "new types sent from"
+  // follow the new rules too:
+  //  - paid in full on its own date (one payment) → the same Zoho expense is updated in place with the paying account of Trigon;
+  //  - otherwise → the new rules make it a sundry-supplier bill + its payments: the old Zoho expense is deleted and the bill is sent again.
+  // Never in a closed period; a dry run lists exactly what would change.
+  async function migrateLegacy({ dryRun = true, user = '' } = {}) {
+    if (!v2From()) throw new Error('Set "New types sent from" first');
+    if (running) throw new Error('A sync is already running');
+    const { e } = data(null, today()), lock = lockDate(), plan = [];
+    for (const r of db.prepare("SELECT * FROM zoho_sync WHERE kind='bill' AND zoho_type='expense' AND zoho_id IS NOT NULL AND status IN ('ok','changed','error') ORDER BY local_id").all()) {
+      const b = e.bills.find(x => x.id === r.local_id); if (!b || b.party_id || !isV2(b.date)) continue;
+      const pays = e.payments.filter(p => p.kind === 'out' && p.bill_id === b.id && p.cheque_status !== 'bounced' && !(p.method === 'cheque' && p.cheque_status === 'pending'));
+      const sameDay = pays.length === 1 && pays[0].date === b.date && Math.abs(pays[0].amount - b.total) < 0.005;
+      const item = { bill_id: b.id, ref: b.reference || `TRG-B${b.id}`, date: b.date, total: b.total, zoho_id: r.zoho_id };
+      if (lock && b.date <= lock) { plan.push({ ...item, action: 'skip', why: `closed period (up to ${lock})` }); continue; }
+      plan.push({ ...item, action: sameDay ? 'update' : 'resend', why: sameDay ? 'same Zoho expense, paid through the account that paid it in Trigon' : 'paid on another date / in parts: deleted and sent again as a sundry-supplier bill with its payments' });
+    }
+    if (dryRun) return { dry_run: true, plan };
+    const cl = client(cfg());
+    for (const p of plan) {
+      if (p.action === 'update') db.prepare("UPDATE zoho_sync SET zoho_type='expense2', hash=NULL WHERE kind='bill' AND local_id=?").run(p.bill_id);   // the next send updates it
+      if (p.action === 'resend') {
+        try { await cl.del(`/expenses/${p.zoho_id}`); } catch (err) { if (!gone(err)) throw err; }
+        db.prepare("DELETE FROM zoho_sync WHERE kind='bill' AND local_id=?").run(p.bill_id);
+        db.prepare("DELETE FROM zoho_sync WHERE kind='payment' AND zoho_id IS NULL AND status='included' AND local_id IN (SELECT id FROM payments WHERE bill_id=?)").run(p.bill_id);   // part of the old expense → sent on their own now
+      }
+    }
+    db.prepare("INSERT INTO zoho_runs(started,finished,trigger,user,updated,message) VALUES(?,?,?,?,?,?)").run(now(), now(), 'migrate-legacy', user, plan.filter(p => p.action !== 'skip').length, `old-way expenses brought onto the new rules: ${plan.filter(p => p.action === 'update').length} updated in place, ${plan.filter(p => p.action === 'resend').length} re-sent as bills`);
+    return { dry_run: false, plan };
+  }
   async function sync({ trigger = 'manual', user = '', from, to, dryRun = false, keepVals = false } = {}) {
     if (running) throw new Error('A sync is already running');
     const c = cfg(); if (!dryRun && c.enabled !== '1') throw new Error('The Zoho link is switched off');
@@ -942,6 +975,12 @@ module.exports = ctx => {
         const body = await readBody(req);
         try { const r = await sync({ trigger: 'manual', user: me.username, from: body.from, to: body.to }); audit(req, 'sync', 'zoho', 0, JSON.stringify(r).slice(0, 300)); return send(res, 200, r), true; }
         catch (e) { return send(res, 400, { error: e.message }), true; }
+      }
+      if (m === 'POST' && b === 'migrate-legacy') {
+        if (!admin) return adminOnly(), true;
+        const x = await readBody(req);
+        try { const r = await migrateLegacy({ dryRun: x.dry_run !== false, user: me.username }); if (!r.dry_run) audit(req, 'migrate-legacy', 'zoho', 0, `${r.plan.length} old-way expenses`); return send(res, 200, r), true; }
+        catch (err) { return send(res, 400, { error: err.message }), true; }
       }
       if (m === 'POST' && b === 'dry-run') {
         const body = await readBody(req);
