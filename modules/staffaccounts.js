@@ -85,6 +85,10 @@ module.exports = ctx => {
     }
     return { employee_id: +employeeId, date, description: String(x.description).trim().slice(0, 300), amount, vat_amount: vat, category, project_id: +x.project_id || null, party_id: +x.party_id || null, reference: String(x.reference || '').slice(0, 100), paid_from };
   }
+  // VAT with no supplier TRN: a warning only (the claim is saved) — input VAT cannot be claimed from the FTA without the supplier's TRN
+  const trnWarnings = id => { const c = db.prepare('SELECT vat_amount, party_id FROM expense_claims WHERE id=?').get(id) || {};
+    const trn = c.party_id ? String((db.prepare('SELECT trn FROM parties WHERE id=?').get(c.party_id) || {}).trn || '').trim() : '';
+    return (c.vat_amount || 0) > 0.004 && !trn ? ['input_vat_no_supplier_trn'] : []; };
   function createClaim(x, employeeId, me) {
     const sc = ctx.siteScope ? ctx.siteScope(me) : null;
     if (sc && x.project_id && !sc.projects.has(+x.project_id)) refuse('This project is not assigned to you — leave the project empty or ask for the project to be assigned');
@@ -262,7 +266,7 @@ module.exports = ctx => {
         if (!me.employee_id) return send(res, 403, { error: 'this account is not linked to an employee' }), true;
         if (b === 'statement' && m === 'GET') return send(res, 200, statement(me.employee_id, q('from'), q('to'))), true;
         if (b === 'claims' && m === 'GET' && !c) return send(res, 200, listClaims('WHERE employee_id=?', [me.employee_id])), true;
-        if (b === 'claims' && m === 'POST' && !c) { const x = await readBody(req); const id = createClaim(x, me.employee_id, me); audit(req, 'create', 'expense_claims', id, ''); return send(res, 200, { id }), true; }
+        if (b === 'claims' && m === 'POST' && !c) { const x = await readBody(req); const id = createClaim(x, me.employee_id, me); audit(req, 'create', 'expense_claims', id, ''); return send(res, 200, { id, warnings: trnWarnings(id) }), true; }
         const mine = c && claim(c); if (!mine || mine.employee_id !== +me.employee_id) return send(res, 404, { error: 'not found' }), true;
         if (m === 'POST' && d === 'receipt') { if (mine.status !== 'pending') bad('Receipts can be added while the claim is pending'); const x = await readBody(req, 12e6); return send(res, 200, { id: saveReceipt(mine, x, me, req) }), true; }
         if (m === 'DELETE' && !d) { if (mine.status !== 'pending') bad('Only a pending claim can be withdrawn'); db.prepare('DELETE FROM expense_claims WHERE id=?').run(mine.id); db.prepare("DELETE FROM documents WHERE entity='expense_claim' AND entity_id=?").run(mine.id); audit(req, 'delete', 'expense_claims', mine.id, 'withdrawn'); return send(res, 200, { ok: 1 }), true; }
@@ -286,7 +290,7 @@ module.exports = ctx => {
         }
         if (m === 'POST' && !b) { const x = await readBody(req);
           if (OA && (x.paid_from !== 'custody' || !R.custodians(me).has(+x.employee_id))) refuse('You can enter expenses paid from petty cash — yours or the administrator\'s — for approval');
-          const id = createClaim(x, x.employee_id, me); audit(req, 'create', 'expense_claims', id, 'on behalf'); return send(res, 200, { id }), true; }
+          const id = createClaim(x, x.employee_id, me); audit(req, 'create', 'expense_claims', id, 'on behalf'); return send(res, 200, { id, warnings: trnWarnings(id) }), true; }
         if (m === 'POST' && b === 'reimburse') {                       // pay the employee what the approved claims owe him
           if (!['admin', 'accountant'].includes(me.role)) refuse('Reimbursements are paid by the accounts (administrator or accountant)');
           const x = await readBody(req), e = emp(x.employee_id); if (!e) bad('Select the employee');

@@ -185,7 +185,8 @@ function enrich() {
     const balance = round(total - paid), party = parties[r.party_id];
     let allocation = []; try { allocation = JSON.parse(r.allocation || '[]').map(a => ({ project_id: +a.project_id, pct: +a.pct })); } catch { /* not split */ }
     return { ...r, allocation, total, paid, balance, status: balance <= 0.005 ? 'paid' : (paid > 0 ? 'partial' : 'unpaid'),
-      party_name: party?.name, party_trn: party?.trn, project_name: projects[r.project_id]?.name };
+      party_name: party?.name, party_trn: party?.trn, project_name: projects[r.project_id]?.name,
+      warnings: (r.vat_amount || 0) > 0.004 && !String(party?.trn || '').trim() ? ['input_vat_no_supplier_trn'] : [] };   // a warning only: saving is never refused
   });
   const quotes = all('quotes').map(r => {
     const items = parseItems(r), prov = items.filter(i => i.provisional);

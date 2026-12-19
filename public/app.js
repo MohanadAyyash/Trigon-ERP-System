@@ -37,6 +37,9 @@ const ICO = { camera: '<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="1
 const ico = n => `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${ICO[n]}</svg>`;
 const MK = { ok: '<i class="mk ok" aria-hidden="true"></i>', warn: '<i class="mk warn" aria-hidden="true"></i>', bad: '<i class="mk bad" aria-hidden="true"></i>' };   // status marks (replace the old emoji)
 const MARK = '<span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>';
+// VAT on a purchase whose supplier has no TRN: a warning only (saving is never refused) — the input VAT cannot be reclaimed without the TRN
+const TRN_WARN = () => tr('تنبيه: عليها ضريبة والمورد بدون رقم ضريبي (TRN) — لا تُسترد ضريبة المدخلات بدونه. اربط مورداً له رقم ضريبي.', 'Warning: VAT with no supplier TRN — the input VAT cannot be reclaimed without it. Link a supplier that has a TRN.');
+const warnTrn = r => { if (r && (r.warnings || []).includes('input_vat_no_supplier_trn')) toast(TRN_WARN()); };
 const toast = m => { const d = document.createElement('div'); d.className = 'toast'; d.textContent = m; document.body.appendChild(d); setTimeout(() => d.remove(), 2600); };
 const guard = fn => async (...a) => { try { await fn(...a); } catch (e) { toast(e.message); } };
 const fmtIssues = e => e.message;
@@ -726,7 +729,7 @@ async function billModal(row, pre) {
   const fs = await billFields(pre || {});
   const projOpts = fs.find(f => f.k === 'project_id').options.filter(o => o[0] !== ''), al = row?.allocation || [];
   const splitRow = (a = {}) => `<div class="bar" data-split><select style="flex:2">${projOpts.map(([k, l]) => `<option value="${k}" ${String(k) === String(a.project_id) ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select><input type="number" step="any" style="width:90px" placeholder="%" value="${a.pct ?? ''}"><span>%</span><button type="button" class="x">×</button></div>`;
-  const m = modal(`<h2>${row ? tr('تعديل مصروف', 'Edit expense') : tr('مصروف / مشتريات جديدة', 'New expense / purchase')}</h2><div class="f2">${fs.map(f => field(f, row?.[f.k] ?? f.def)).join('')}</div>
+  const m = modal(`<h2>${row ? tr('تعديل مصروف', 'Edit expense') : tr('مصروف / مشتريات جديدة', 'New expense / purchase')}</h2>${(row?.warnings || []).includes('input_vat_no_supplier_trn') ? `<p class="neg">${MK.warn} ${esc(TRN_WARN())}</p>` : ''}<div class="f2">${fs.map(f => field(f, row?.[f.k] ?? f.def)).join('')}</div>
     <label style="display:flex;gap:8px;align-items:center;margin:6px 0"><input type="checkbox" style="width:auto" id="spl" ${al.length ? 'checked' : ''}> ${tr('توزيع المصروف على عدة مشاريع (إيجار، معدات مشتركة…)', 'Split this expense across several projects (rent, shared equipment…)')}</label>
     <div id="splitbox" style="${al.length ? '' : 'display:none'}">${(al.length ? al : [{}, {}]).map(splitRow).join('')}<button type="button" class="btn sec sm" id="spadd">+ ${tr('مشروع', 'Project')}</button> <span class="muted" id="sptot"></span></div>
     <div class="acts"><button class="btn" id="save">${tr('حفظ', 'Save')}</button>${row ? `<button class="btn sec" id="pay">${tr('تسجيل دفعة', 'Record payment')}</button>` : ''}<button class="btn sec" id="cancel">${tr('إلغاء', 'Cancel')}</button><span class="sp"></span>${row ? `<button class="btn bad" id="del">${tr('حذف', 'Delete')}</button>` : ''}</div>`);
@@ -739,7 +742,8 @@ async function billModal(row, pre) {
   $('#save', m).onclick = guard(async () => {
     const b = {}; fs.forEach(f => b[f.k] = val(m, f.k));
     b.allocation = $('#spl', m).checked ? [...m.querySelectorAll('[data-split]')].map(r => ({ project_id: +r.querySelector('select').value, pct: +r.querySelector('input').value || 0 })) : [];
-    row ? await api('PUT', 'bills/' + row.id, b) : await api('POST', 'bills', b); closeModal(); render();
+    const sv = row ? await api('PUT', 'bills/' + row.id, b) : await api('POST', 'bills', b); closeModal(); render();
+    warnTrn(await api('GET', 'bills/' + (row ? row.id : sv.id)).catch(() => null));
   });
   if (row) {
     $('#pay', m).onclick = () => paymentModal({ kind: 'out', bill_id: row.id, amount: row.balance });
@@ -752,7 +756,7 @@ PAGES.bills = async () => {
   const rows = await api('GET', 'bills');
   main(`<div class="bar"><h1>${tr('المصروفات والمشتريات', 'Expenses & purchases')}</h1><span class="sp"></span>${xl('bills')}<button class="btn" id="add">+ ${tr('جديد', 'New')}</button></div>
   <div class="tw"><table><thead><tr><th>${tr('التاريخ', 'Date')}</th><th>${tr('المورد', 'Supplier')}</th><th>${tr('المشروع', 'Project')}</th><th>${tr('البند', 'Category')}</th><th>${tr('الوصف', 'Description')}</th><th class="n">${tr('الإجمالي', 'Total')}</th><th class="n">${tr('المتبقي', 'Balance')}</th><th>${tr('الحالة', 'Status')}</th></tr></thead><tbody>
-  ${rows.map(b => `<tr class="click" data-id="${b.id}"><td>${esc(b.date)}</td><td>${esc(b.party_name || '')}</td><td>${b.allocation && b.allocation.length ? `${tr('موزّع على', 'Split across')} ${b.allocation.length} ${tr('مشاريع', 'projects')}` : esc(b.project_name || tr('مصاريف عامة', 'Overhead'))}</td><td>${tr(...(CATS[b.category] || [b.category, b.category]))}</td><td>${esc(b.description || '')}</td><td class="n">${money(b.total)}</td><td class="n">${money(b.balance)}</td><td>${tag(b.status)}</td></tr>`).join('') || `<tr><td colspan="8" class="muted">${tr('لا توجد بيانات', 'No records yet')}</td></tr>`}</tbody></table></div>`);
+  ${rows.map(b => `<tr class="click" data-id="${b.id}"><td>${esc(b.date)}</td><td>${esc(b.party_name || '')}${(b.warnings || []).includes('input_vat_no_supplier_trn') ? ` <span title="${esc(TRN_WARN())}">${MK.warn}</span>` : ''}</td><td>${b.allocation && b.allocation.length ? `${tr('موزّع على', 'Split across')} ${b.allocation.length} ${tr('مشاريع', 'projects')}` : esc(b.project_name || tr('مصاريف عامة', 'Overhead'))}</td><td>${tr(...(CATS[b.category] || [b.category, b.category]))}</td><td>${esc(b.description || '')}</td><td class="n">${money(b.total)}</td><td class="n">${money(b.balance)}</td><td>${tag(b.status)}</td></tr>`).join('') || `<tr><td colspan="8" class="muted">${tr('لا توجد بيانات', 'No records yet')}</td></tr>`}</tbody></table></div>`);
   $('#add').onclick = guard(() => billModal(null));
   document.querySelectorAll('tr.click').forEach(t => t.onclick = guard(() => billModal(rows.find(r => r.id === +t.dataset.id))));
 };
