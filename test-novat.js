@@ -52,6 +52,19 @@ server.listen(0, async () => {
     assert.ok(pre, 'the bill dated before the first VAT period was sent'); assert.equal(pre.place_of_supply, undefined, 'without a place of supply');
     assert.ok(inVat && inVat.place_of_supply, 'a bill inside the VAT period keeps its place of supply');
     console.log('✔ documents dated before Zoho\'s first VAT period are sent without a place of supply; those inside it keep it');
+    // a bill that failed to reach Zoho and is then deleted here: its row is closed (cancelled), so it is no longer an error, held or retried
+    const del = ok(await call('POST', 'bills', { date: '2026-12-06', party_id: sup2, project_id: p, category: 'materials', description: 'Wrong entry', amount: 50, vat_amount: 2.5, reference: 'DEL-1' })).id;
+    zoho.state.failPost = 1; zoho.state.failPath = '/bills';
+    ok(await call('POST', 'zoho/sync', { from: '2026-11-01', to: '2026-12-31' })); zoho.state.failPost = 0; zoho.state.failPath = '';
+    const before = ctx.db.prepare("SELECT status FROM zoho_sync WHERE kind='bill' AND local_id=?").get(del);
+    assert.ok(before && ['error', 'retrying', 'blocked'].includes(before.status), 'the failed send is recorded: ' + JSON.stringify(before));
+    ok(await call('DELETE', 'bills/' + del));
+    const r4 = ok(await call('POST', 'zoho/sync', { from: '2026-11-01', to: '2026-12-31' }));
+    const after = ctx.db.prepare("SELECT status, error FROM zoho_sync WHERE kind='bill' AND local_id=?").get(del);
+    assert.equal(after.status, 'cancelled', 'closed once the bill is deleted here'); assert.match(after.error, /deleted in Trigon/);
+    assert.ok(!/DEL-1/.test(r4.message || ''), 'not reported again');
+    assert.ok(!zoho.T.bills.some(b => b.bill_number === 'DEL-1'), 'never sent');
+    console.log('✔ a bill deleted here before it reached Zoho: its failed row is closed, not counted or retried');
     console.log('NO-VAT TESTS PASSED');
   } catch (e) { console.error('FAIL', e); process.exitCode = 1; }
   finally { server.close(); zoho.srv.close(); setTimeout(() => process.exit(process.exitCode || 0), 100); }

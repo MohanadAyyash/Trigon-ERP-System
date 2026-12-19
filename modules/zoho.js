@@ -679,6 +679,11 @@ module.exports = ctx => {
     running = (async () => {
       const cl = dryRun ? dryClient(c) : client(c), lk = await lookups(cl); offline = !!cl.offline; run.coa = lk.coa; run.cl = cl; run.lk = lk;
       const { e, invoices, bills, payments } = data(from || c.start || null, to || today()); run.e = e;
+      // a document deleted here before it ever reached Zoho (no Zoho id): its held / failed row is closed, so it no longer counts as
+      // an error or as held, and is not retried. Rows with a Zoho id are left to the removal logic below.
+      if (!dryRun) for (const [kind, table] of [['bill', 'bills'], ['invoice', 'invoices'], ['payment', 'payments']])
+        db.prepare(`UPDATE zoho_sync SET status='cancelled', next_at=NULL, error=CASE WHEN COALESCE(pending_create,0)=1 THEN 'deleted in Trigon; an earlier send may have reached Zoho without its answer — a Zoho-only entry in the reconciliation would show it' ELSE 'deleted in Trigon before it reached Zoho' END
+          WHERE kind=? AND zoho_id IS NULL AND status IN ('error','held','retrying','blocked','skipped') AND local_id NOT IN (SELECT id FROM ${table})`).run(kind);
       // one record at a time. Continuous runs respect each record's back-off and leave blocked records alone (they need a person).
       // A failure: blocked (closed period, conflict, Zoho-side edit…) · retrying (Zoho or the network failed) · error (the record itself)
       const nowIso = new Date().toISOString();
