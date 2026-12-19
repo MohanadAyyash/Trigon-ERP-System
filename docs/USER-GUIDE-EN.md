@@ -2106,7 +2106,7 @@ These appear only when the administrator has switched them on. Trigon ERP stays 
 
 **Employee documents (HR library).** When the administrator has switched it on, each employee has a folder in a separate SharePoint library that only the TRIGON HR group can open: `T001 - <name>` with the sub-folders 01 Identity, 02 Contracts, 03 Medical & Insurance, 04 Leave, 05 Payroll, 06 Letters, 07 Disciplinary, 08 Training & HSE, 09 Offboarding and 99 Other.
 - Saved automatically: the employee's attachments (into the sub-folder of their **Document type**; no type → 99 Other), final payslips, issued HR letters (salary certificate, NOC…), approved leave and the final settlement.
-- File names look like `T002 - Passport - 2026-12-11.pdf`; the same name again becomes a new version of that file.
+- File names look like `T002 - Passport - 2026-12-11.pdf`. When an employee has several attachments of the same type on the same day, the first keeps that name and each other one adds its document number, e.g. `T002 - Other - 2026-12-11 (45).pdf`, so each is its own file. A paper the ERP saves again (an edited letter, a re-issued payslip) becomes a new version of its file.
 - The folder belongs to the employee number: changing the name renames the folder. Folders of employees who left are kept.
 - Expiry dates and their alerts stay in the ERP. Nothing about employee documents is ever sent to Teams, Outlook or To Do.
 - Same queue and retries as project files: if Microsoft is down, the file is saved when it is back.

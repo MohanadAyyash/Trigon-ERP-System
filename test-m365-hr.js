@@ -158,11 +158,26 @@ const FAKE_PASSPORT_NO = 'X0000001';            // an obviously fake "ID number"
       assert.ok(files.includes(`${F}/99 Other/T001 - Other - ${today}.pdf`), 'no type → 99 Other');
       assert.ok(files.includes(`${F}/03 Medical & Insurance/T001 - Medical - ${today}.pdf`));
       for (const id of [dPass, dNone, dOdd, dMed]) assert.equal(q("SELECT status FROM m365_documents WHERE entity='hr_doc' AND entity_id=?", id)[0].status, 'uploaded', 'saved: ' + id);
-      const other = [...mock.items.values()].find(i => pathOf(i) === `${F}/99 Other/T001 - Other - ${today}.pdf`);
-      assert.equal(other.versions, 2, 'the same file name again is a new version of that file, not a second file');
+      // two attachments with the same type and day (misc-note, odd: both "Other") are two files, not two versions of one
+      const item = f => [...mock.items.values()].find(i => pathOf(i) === f), body = i => Buffer.from(i.body).toString();
+      const other = item(`${F}/99 Other/T001 - Other - ${today}.pdf`), other2 = item(`${F}/99 Other/T001 - Other - ${today} (${dOdd}).pdf`);
+      assert.ok(other && other2, 'each attachment is its own file: ' + JSON.stringify(files));
+      assert.equal(other.versions, 1); assert.equal(other2.versions, 1);
+      assert.ok(body(other).includes('misc-note.pdf') && body(other2).includes('odd.pdf'), 'the first keeps the name, the other adds its document number');
+      // a third one later: the earlier two keep their names and files; the new one is a file of its own
+      const dThird = ok(await up('third.pdf', 'other')).id; await tick(); files = hrFiles();
+      assert.ok(files.includes(`${F}/99 Other/T001 - Other - ${today} (${dThird}).pdf`), JSON.stringify(files));
+      assert.equal(files.filter(f => f.includes('/99 Other/')).length, 3);
+      assert.ok(body(item(`${F}/99 Other/T001 - Other - ${today}.pdf`)).includes('misc-note.pdf'));
+      assert.equal(item(`${F}/01 Identity/T001 - Passport - ${today}.pdf`).versions, 1, 'a file alone on its day is not uploaded again');
+      // files saved under the old shared name are saved again under their own (the fingerprint of a shared name changes)
+      db.prepare("UPDATE m365_documents SET src_fp='old-shared-name', want_fp='old-shared-name' WHERE entity='hr_doc' AND entity_id IN (?,?)").run(dOdd, dThird);
+      await tick();
+      for (const id of [dOdd, dThird]) assert.equal(q("SELECT status FROM m365_documents WHERE entity='hr_doc' AND entity_id=?", id)[0].status, 'uploaded', 'saved again: ' + id);
+      assert.equal(item(`${F}/99 Other/T001 - Other - ${today} (${dOdd}).pdf`).versions, 2, 'saved again under its own name');
       // the expiry date stays in the ERP (alerts keep working)
       assert.equal(q('SELECT expiry_date FROM documents WHERE id=?', dPass)[0].expiry_date, '2030-01-01');
-      console.log('✔ Passport → 01 Identity, no type → 99 Other, "T001 - Passport - <date>.pdf", same name = new version; expiry stays in the ERP');
+      console.log('✔ Passport → 01 Identity, no type → 99 Other, "T001 - Passport - <date>.pdf"; same type and day → "… (<doc no>).pdf", each its own file; expiry stays in the ERP');
 
       // ---- every kind of employee paper is in the list, in the same keys on the server and in the browser ----
       const { HR_DOC_TYPES, HR_DOC_TYPE_KEYS, hrTarget } = require('./lib/hrdocs');
