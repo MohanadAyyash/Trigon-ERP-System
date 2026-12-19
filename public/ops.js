@@ -351,7 +351,7 @@ PAGES.petty = async () => {
       { k: 'category', ar: 'البند', en: 'Category', type: 'select', options: Object.entries(CATS).filter(([k]) => k !== 'asset').map(([k, v]) => [k, tr(...v)]) }, { k: 'project_id', ar: 'المشروع', en: 'Project', type: 'select', options: refOpts(projects, p => `${p.code || ''} ${p.name}`) }];
     const m = modal(`<h2>${tr('مصروف نقدي من العهدة', 'Petty cash expense')}</h2><div class="f2">${f.map(x => field(x, x.def)).join('')}</div><div class="acts"><button class="btn" id="save">${tr('حفظ', 'Save')}</button><button class="btn sec" id="cancel">${tr('إلغاء', 'Cancel')}</button></div>`);
     $('#cancel', m).onclick = closeModal;
-    $('#save', m).onclick = guard(async () => { const b = {}; f.forEach(x => b[x.k] = val(m, x.k)); await api('POST', 'petty_topups/expense', b); closeModal(); render(); });
+    $('#save', m).onclick = guard(async () => { const b = {}; f.forEach(x => b[x.k] = val(m, x.k)); const r = await api('POST', 'petty_topups/expense', b); closeModal(); render(); warnTrn(r); });
   };
   document.querySelectorAll('[data-dt]').forEach(b => b.onclick = guard(async () => { if (confirmDel()) { await api('DELETE', 'petty_topups/' + b.dataset.dt); render(); } }));
 };

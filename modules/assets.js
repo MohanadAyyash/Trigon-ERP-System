@@ -98,7 +98,7 @@ module.exports = ctx => {
         const bill = db.prepare('INSERT INTO bills(date,party_id,project_id,category,description,amount,vat_amount,reference) VALUES(?,?,?,?,?,?,?,?)').run(x.date || today(), null, +x.project_id || null, x.category || 'other', x.description, amount, vat, x.reference || 'petty cash');
         db.prepare("INSERT INTO payments(kind,date,amount,method,reference,bill_id) VALUES('out',?,?,'petty',?,?)").run(x.date || today(), round(amount + vat), x.reference || 'petty cash', Number(bill.lastInsertRowid));
         audit(req, 'create', 'petty_cash', Number(bill.lastInsertRowid), `${x.description} ${amount + vat}`);
-        return send(res, 200, { bill_id: Number(bill.lastInsertRowid) }), true;
+        return send(res, 200, { bill_id: Number(bill.lastInsertRowid), warnings: vat > 0.004 ? ['input_vat_no_supplier_trn'] : [] }), true;   // no supplier on a petty cash expense: VAT has no TRN (warning only)
       }
       return false;
     },

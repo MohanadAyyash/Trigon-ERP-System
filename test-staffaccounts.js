@@ -58,7 +58,8 @@ server.listen(0, async () => {
       no(await call('POST', 'me/claims', { date: '2099-01-01', description: 'Fuel', amount: 100 }), /future/);
       no(await call('POST', 'me/claims', { date: '2026-09-10', description: 'Fuel', amount: 100, vat_amount: 6 }), /VAT is more than 5%/);
       no(await call('POST', 'me/claims', { date: '2026-09-10', description: '', amount: 100 }), /what was paid/);
-      const id = ok(await call('POST', 'me/claims', { date: '2026-09-10', description: 'Site fuel', amount: 200, vat_amount: 10, category: 'transport', project_id: prj, reference: 'RCPT-1' })).id;
+      const cr = ok(await call('POST', 'me/claims', { date: '2026-09-10', description: 'Site fuel', amount: 200, vat_amount: 10, category: 'transport', project_id: prj, reference: 'RCPT-1' })), id = cr.id;
+      assert.deepEqual(cr.warnings, ['input_vat_no_supplier_trn'], 'VAT with no supplier TRN: saved, with a warning (not refused)');
       ok(await call('POST', `me/claims/${id}/receipt`, { name: 'receipt.png', data: PNG }));
       no(await call('POST', `me/claims/${id}/receipt`, { name: 'x.txt', data: 'data:text/plain;base64,aGk=' }), /photo or a PDF/);
       const mine = ok(await call('GET', 'me/claims')); assert.equal(mine.length, 1); assert.equal(mine[0].status, 'pending'); assert.equal(mine[0].receipts.length, 1); assert.equal(mine[0].total, 210);
@@ -87,6 +88,7 @@ server.listen(0, async () => {
     });
     // booked on the project with its VAT; no company money moved yet; owed to the employee in 2260
     const bill = ok(await call('GET', 'bills')).find(b => b.reference === 'RCPT-1');
+    assert.deepEqual(bill.warnings, ['input_vat_no_supplier_trn'], 'the purchase carries the no-TRN warning (shown on the expenses screen)');
     assert.equal(bill.project_id, prj); assert.equal(bill.amount, 200); assert.equal(bill.vat_amount, 10); assert.equal(bill.balance, 0); assert.match(bill.description, /claim of Worker One/);
     assert.equal(await credit('2260'), 210); assert.equal(await credit('1200'), -10); assert.equal(await credit('1000'), 0, 'no bank movement on approval');
     await as('worker1', async () => { const n = ok(await call('GET', 'notifications')); assert.ok(n.items.some(x => /approved/.test(x.title)), 'the employee is told'); });
@@ -282,6 +284,13 @@ server.listen(0, async () => {
     await as('mgr10x', async () => assert.ok((await call('POST', 'login', { username: 'mgr10', password: 'pass1234' })).s >= 400, 'and cannot sign in'));
 
     assert.ok(invRuns > 40, 'invariants were checked after every change: ' + invRuns);
+    // a purchase with VAT and no supplier TRN: saved, with a warning (input VAT cannot be reclaimed without the TRN)
+    { const sp = ok(await call('POST', 'parties', { type: 'supplier', name: 'Fake Fuel Station LLC', trn: '100000000000003' })).id, sn = ok(await call('POST', 'parties', { type: 'supplier', name: 'Fake Shop' })).id;
+      const w = async (party_id, vat_amount) => ok(await call('GET', 'bills/' + ok(await call('POST', 'bills', { date: '2026-09-10', description: 'Diesel', amount: 100, vat_amount, party_id })).id)).warnings;
+      assert.deepEqual(await w(sp, 5), [], 'supplier with a TRN: no warning'); assert.deepEqual(await w(sn, 5), ['input_vat_no_supplier_trn'], 'supplier without a TRN: warning');
+      assert.deepEqual(await w(null, 0), [], 'no VAT: no warning');
+      const cw = ok(await call('POST', 'expense_claims', { employee_id: E1, date: '2026-09-10', description: 'Diesel', amount: 100, vat_amount: 5, party_id: sp }));
+      assert.deepEqual(cw.warnings, [], 'claim with a TRN supplier: no warning'); ok(await call('DELETE', 'expense_claims/' + cw.id)); }
     console.log('EMPLOYEE ACCOUNTS TESTS PASSED');
   } catch (e) { console.error(e); process.exitCode = 1; } finally { server.close(); process.exit(process.exitCode || 0); }
 });

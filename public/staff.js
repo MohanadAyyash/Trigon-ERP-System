@@ -51,7 +51,7 @@ async function claimForm({ forEmployee, after, custody, only }) {   // only: the
     const r = await api('POST', forEmployee ? 'expense_claims' : 'me/claims', b);
     const rc = scanned ? { name: scanned.name, data: scanned.data } : f ? { name: f.name, data: await new Promise((ok, no) => { const rd = new FileReader(); rd.onload = () => ok(rd.result); rd.onerror = no; rd.readAsDataURL(f); }) } : null;
     if (rc) await api('POST', `${forEmployee ? 'expense_claims' : 'me/claims'}/${r.id}/receipt`, rc);
-    closeModal(); toast(tr('أُرسلت المطالبة للموافقة', 'Claim sent for approval')); after();
+    closeModal(); toast(tr('أُرسلت المطالبة للموافقة', 'Claim sent for approval')); after(); setTimeout(() => warnTrn(r), 2700);   // the no-TRN warning after the confirmation
   });
 }
 

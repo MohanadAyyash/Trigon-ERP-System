@@ -1036,6 +1036,8 @@ Menu: **Expenses & purchases** (or **+ Expense** on the project page).
 
 > Do not enter salaries here as "Labour" — payroll is booked by the Payroll module.
 
+> **VAT with no supplier TRN:** an expense, staff claim or petty cash expense with VAT whose supplier has no TRN (or no supplier at all) is saved, with a warning, and shows ⚠ next to the supplier in the list. The input VAT cannot be reclaimed from the FTA without the supplier's TRN: add the supplier with its TRN in **Clients & suppliers** and choose it on the expense.
+
 <!--img-->
 
 **📷 Expense split across two projects**

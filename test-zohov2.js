@@ -46,7 +46,7 @@ server.listen(0, async () => {
     ok(await call('POST', `partners/${PA}/expense`, { date: '2026-11-05', description: 'Site fuel', amount: 200, vat_amount: 10, category: 'equipment', project_id: A }));
     // office petty cash: top-up from the bank, an expense paid from it
     ok(await call('POST', 'petty_topups', { date: '2026-11-03', amount: 2000, note: 'office float' }));
-    ok(await call('POST', 'petty_topups/expense', { date: '2026-11-07', description: 'Office water', amount: 100, vat_amount: 5 }));
+    assert.deepEqual(ok(await call('POST', 'petty_topups/expense', { date: '2026-11-07', description: 'Office water', amount: 100, vat_amount: 5 })).warnings, ['input_vat_no_supplier_trn'], 'petty cash with VAT and no supplier: saved, with the no-TRN warning');
     // petty cash held by an employee: hand-over, an expense from it, the rest returned
     const E = ok(await call('POST', 'employees', { name: 'Site Foreman', join_date: '2025-01-01', basic: 2500, project_id: A, ...WPS })).id;
     ok(await call('POST', 'petty_custody/handover', { employee_id: E, date: '2026-11-08', amount: 1000, method: 'cash' }));
