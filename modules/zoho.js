@@ -716,7 +716,12 @@ module.exports = ctx => {
         if (b.category === 'sub_advance') { note('bill', b.id, b.reference || `#${b.id}`, 'skip', 'advance to a subcontractor — recorded in Zoho as a vendor advance by hand'); if ((rec('bill', b.id) || {}).status !== 'skipped') { mark('bill', b.id, null, null, 'skipped', 'advance paid to a subcontractor — record it in Zoho as a vendor advance', null); run.skipped++; } return; }
         if (newMode() && (vatPending() || !lk.std) && Math.abs(b.vat_amount || 0) > 0.004) throw held('VAT_PENDING', `${b.reference || b.description || '#' + b.id} carries VAT ${Math.abs(b.vat_amount).toFixed(2)}; VAT is not configured in Zoho yet — held, sent once the gate is READY`);
         const d = billDoc(b, e), acct = accountFor(lk, d.category), tax = d.vat > 0.004 ? lk.std : null;
-        if (d.vat > 0.004 && !tax) { d.amount = round(d.amount + d.vat); d.notes = [d.notes, `VAT ${d.vat.toFixed(2)} not recoverable (not VAT-registered) — included in the cost`].filter(Boolean).join('\n'); }   // not registered: input VAT is part of the cost
+        if (d.vat > 0.004 && !tax) {
+          // only a company that is NOT VAT-registered (Settings) puts supplier VAT into the cost; a registered one would lose its input VAT
+          // without anyone seeing it, so the bill waits (like invoices) until UAE VAT is set up in Zoho
+          if ((ctx.getSettings() || {}).vat_registered !== '0') throw new Error(`${d.number} carries VAT ${d.vat.toFixed(2)} but Zoho Books has no 5% VAT tax — set up UAE VAT in Zoho first (otherwise the input VAT would be lost)`);
+          d.amount = round(d.amount + d.vat); d.notes = [d.notes, `VAT ${d.vat.toFixed(2)} not recoverable (not VAT-registered) — included in the cost`].filter(Boolean).join('\n');
+        }
         if (!acct) throw new Error('no expense account in Zoho');
         const pct = +(tax && tax.tax_percentage) || 5, exact = !tax || Math.abs(d.vat - round(d.amount * pct / 100)) <= 0.05, taxable = exact ? d.amount : round(d.vat * 100 / pct);
         if (!exact && taxable > d.amount + 0.05) throw new Error(`VAT ${d.vat.toFixed(2)} is more than ${pct}% of the amount — check the bill`);
