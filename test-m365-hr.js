@@ -197,24 +197,6 @@ const FAKE_PASSPORT_NO = 'X0000001';            // an obviously fake "ID number"
       assert.ok(files.includes(`${F}/03 Medical & Insurance/T001 - ILOE - ${today}.pdf`), 'ILOE → 03 Medical & Insurance');
       console.log('✔ every employee paper type (identity, contracts, certificates, insurance, letters, disciplinary, offboarding) is offered, with the same keys on the server and in the browser');
 
-      // ---- every kind of employee paper is in the list, in the same keys on the server and in the browser ----
-      const { HR_DOC_TYPES, HR_DOC_TYPE_KEYS, hrTarget } = require('./lib/hrdocs');
-      const opsJs = fs.readFileSync(path.join(__dirname, 'public', 'ops.js'), 'utf8'), hrKinds = opsJs.slice(opsJs.indexOf('const HR_KINDS'), opsJs.indexOf('const kindsOf'));
-      assert.deepEqual([...hrKinds.matchAll(/\['([a-z_]+)', '/g)].map(m => m[1]), HR_DOC_TYPE_KEYS, 'the browser list (public/ops.js) has the server keys, in order');
-      for (const k of ['passport', 'residence_visa', 'emirates_id', 'labour_card', 'entry_permit', 'driving_licence', 'offer_letter', 'mohre_contract', 'internal_contract', 'cv', 'education_certificate',
-        'good_conduct', 'medical', 'insurance', 'iloe', 'leave', 'payslip', 'employment_certificate', 'experience_certificate', 'warning', 'disciplinary', 'training', 'hse', 'resignation', 'termination',
-        'visa_cancellation', 'clearance', 'final_settlement', 'other']) assert.ok(HR_DOC_TYPES[k], 'type in the list: ' + k);
-      // keys already stored on attachments keep their folder (their SharePoint copies stay where they are)
-      for (const [k, f] of [['passport', '01 Identity'], ['residence_visa', '01 Identity'], ['emirates_id', '01 Identity'], ['offer_letter', '02 Contracts'], ['internal_contract', '02 Contracts'],
-        ['mohre_contract', '02 Contracts'], ['medical', '03 Medical & Insurance'], ['warning', '07 Disciplinary'], ['other', '99 Other']]) assert.equal(hrTarget(k)[0], f, k);
-      const dEid = ok(await up('eid.pdf', 'emirates_id')).id, dGc = ok(await up('gc.pdf', 'good_conduct')).id, dIloe = ok(await up('iloe.pdf', 'iloe')).id;
-      assert.deepEqual([dEid, dGc, dIloe].map(id => q('SELECT doc_type FROM documents WHERE id=?', id)[0].doc_type), ['emirates_id', 'good_conduct', 'iloe'], 'the new types are kept, not turned into "other"');
-      await tick(); files = hrFiles();
-      assert.ok(files.includes(`${F}/01 Identity/T001 - Emirates ID - ${today}.pdf`), 'Emirates ID → 01 Identity: ' + JSON.stringify(files));
-      assert.ok(files.includes(`${F}/02 Contracts/T001 - Good Conduct Certificate - ${today}.pdf`), 'good conduct → 02 Contracts');
-      assert.ok(files.includes(`${F}/03 Medical & Insurance/T001 - ILOE - ${today}.pdf`), 'ILOE → 03 Medical & Insurance');
-      console.log('✔ every employee paper type (identity, contracts, certificates, insurance, letters, disciplinary, offboarding) is offered, with the same keys on the server and in the browser');
-
       // ---- the ERP's HR papers: payslip (final payroll), letters, approved leave, final settlement ----
       const month = today.slice(0, 7);
       const pay = Number(db.prepare("INSERT INTO payroll(month, employee_id, gross, net, status) VALUES(?,?,1000,1000,'final')").run(month, E1).lastInsertRowid);
