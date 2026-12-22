@@ -119,7 +119,7 @@ const NAV = [   // [route, ar, en, roles]; '#' rows are group headings
   ['#', 'المشتريات والمخزون', 'Procurement & stock'], ['rfq', 'طلبات الأسعار (RFQ)', 'RFQs', [...READR, 'procurement', 'site_engineer', OAR]], ['po', 'أوامر الشراء', 'Purchase orders', [...READR, 'procurement', 'storekeeper', OAR]], ['subcontracts', 'مقاولو الباطن وشهادات الدفع', 'Subcontracts & certificates', [...MONEYR, 'procurement']],
   ['bills', 'المصروفات والمشتريات', 'Expenses & purchases', [...READR, 'procurement']], ['billdrafts', 'مسودات فواتير الموردين', 'Draft supplier bills', [...FINR, OAR]], ['payments', 'المدفوعات والمقبوضات', 'Payments', READR], ['cheques', 'الشيكات المؤجلة', 'Post-dated cheques', READR], ['spend', 'اعتماد المشتريات والمدفوعات', 'Spend approvals', ['admin', 'accountant', 'manager', 'procurement', 'qs', OAR]], ['cashflow', 'توقع التدفق النقدي', 'Cash-flow forecast', READR], ['guarantees', 'الضمانات البنكية', 'Bank guarantees', [...READR, 'qs']], ['parties', 'العملاء والموردون', 'Clients & suppliers', [...READR, 'qs', 'procurement', OAR]],
   ['stock', 'المخزون', 'Stock', [...READR, 'procurement', 'storekeeper', 'site_engineer', OAR]], ['assets', 'الأصول والمعدات', 'Assets & equipment', [...FINR, 'manager']], ['equipment', 'تشغيل وصيانة المعدات', 'Equipment log', [...READR, 'qs', 'site_engineer', 'foreman', 'storekeeper', OAR]], ['hired', 'عمالة ومعدات مستأجرة', 'Hired labour & rentals', [...READR, 'qs', 'procurement', 'site_engineer', 'foreman', 'storekeeper', OAR]], ['petty', 'العهدة النقدية', 'Petty cash', [...FINR, OAR]],
-  ['#', 'المحاسبة', 'Accounting'], ['financials', 'القوائم المالية', 'Financial statements', FINR], ['ledger', 'دفتر الأستاذ', 'General ledger', FINR], ['journal', 'قيود اليومية', 'Journal entries', FINR], ['partners', 'الشركاء', 'Partners', FINR], ['coa', 'دليل الحسابات', 'Chart of accounts', FINR], ['bank', 'مطابقة البنك', 'Bank reconciliation', FINR], ['zoho', 'الربط مع Zoho Books', 'Zoho Books link', FINR],
+  ['#', 'المحاسبة', 'Accounting'], ['divisions', 'أداء الأقسام', 'Division performance', ['admin', 'accountant', 'viewer']], ['financials', 'القوائم المالية', 'Financial statements', FINR], ['ledger', 'دفتر الأستاذ', 'General ledger', FINR], ['journal', 'قيود اليومية', 'Journal entries', FINR], ['partners', 'الشركاء', 'Partners', FINR], ['coa', 'دليل الحسابات', 'Chart of accounts', FINR], ['bank', 'مطابقة البنك', 'Bank reconciliation', FINR], ['zoho', 'الربط مع Zoho Books', 'Zoho Books link', FINR],
   ['#', 'الموارد البشرية', 'Human resources'], ['hrdash', 'لوحة الموارد البشرية', 'HR dashboard', [...HRR, OAR]], ['approvals', 'الاعتمادات', 'Approvals', STAFFR.filter(r => r !== 'viewer')], ['employees', 'الموظفون', 'Employees', [...EMPR, OAR]], ['staffaccounts', 'كشوف حساب الموظفين', 'Employee statements', EMPR], ['claims', 'مطالبات المصاريف', 'Expense claims', ['admin', 'accountant', 'manager', OAR]], ['attendance', 'الحضور والإضافي', 'Attendance & overtime', [...HRR, 'manager', ...SITER, OAR]],
   ['leave', 'الإجازات', 'Leave', [...HRR, OAR]], ['hrrequests', 'طلبات الموظفين', 'Employee requests', [...HRR, OAR]], ['letters', 'الخطابات الرسمية', 'Official letters', [...HRR, OAR]], ['payroll', 'الرواتب ونظام حماية الأجور', 'Payroll & WPS', [...EMPR, OAR]],
   ['#', 'الضرائب والامتثال', 'Tax & compliance'], ['vat', 'ضريبة القيمة المضافة', 'VAT report', ['admin', 'accountant', 'viewer']], ['ctax', 'ضريبة الشركات', 'Corporate tax', FINR], ['compliance', 'الامتثال والتدقيق', 'Compliance & audit', [...FINR, OAR]], ['documents', 'المستندات', 'Documents', [...READR, 'hr', OAR]],
@@ -257,7 +257,7 @@ document.addEventListener('keydown', e => {                               // reg
   e.preventDefault(); openGoto();
 });
 // user guide (public/guide, built from docs/USER-GUIDE-*.md by tools/build-guide.js): the section that explains each page
-const GUIDE = { hired: 43, cheques: 35, cashflow: 36, guarantees: 37, spend: 38, equipment: 41, schedule: 42, dashboard: 1, settings: 2, parties: 4, tenders: 5, quotes: 6, projects: 7, invoices: 8, payments: 9, aging: 10, sitediary: 11, rfq: 12, po: 12, bills: 13, subcontracts: 14, stock: 15, assets: 16, petty: 17,
+const GUIDE = { divisions: 49, hired: 43, cheques: 35, cashflow: 36, guarantees: 37, spend: 38, equipment: 41, schedule: 42, dashboard: 1, settings: 2, parties: 4, tenders: 5, quotes: 6, projects: 7, invoices: 8, payments: 9, aging: 10, sitediary: 11, rfq: 12, po: 12, bills: 13, subcontracts: 14, stock: 15, assets: 16, petty: 17,
   employees: 18, attendance: 19, leave: 20, hrrequests: 21, approvals: 22, letters: 23, payroll: 24, hrdash: 26, portal: 27, financials: 28, ledger: 28, journal: 28, coa: 28, bank: 28, zoho: 29, vat: 30, ctax: 30, compliance: 30, documents: 30, tasks: 31, notifications: 31, partners: 45, myaccount: 46, claims: 46, staffaccounts: 46 };
 const guideUrl = p => `guide/index.html?lang=${lang}${GUIDE[p] ? '#s' + GUIDE[p] : ''}`;
 const PAGES = {};
@@ -352,6 +352,9 @@ window.progressInvoice = guard(async pid => { const r = await api('POST', `proje
 // the employee number (T001) shown before an employee's name, everywhere; empOpt: the same in a drop-down list (plain text)
 window.empNo = no => no ? `<span class="muted" dir="ltr">${esc(no)}</span> ` : '';
 window.empOpt = e => `${e.employee_no ? e.employee_no + ' · ' : ''}${e.name || ''}`;
+// company divisions (Buildings, Roads…) for a select; an inactive one stays listed (marked) so older records keep showing it
+const divisionOpts = async () => { const d = await api('GET', 'divisions').catch(() => []); return [['', '—'], ...d.map(x => [x.id, tr(x.name_ar, x.name_en) + (x.active ? '' : ' ' + tr('(غير نشط)', '(inactive)'))])]; };
+const divisionName = (list, id) => { const d = list.find(x => x.id === id); return d ? tr(d.name_ar, d.name_en) : ''; };
 const refOpts = (rows, label, blank = true) => [...(blank ? [['', '—']] : []), ...rows.map(r => [r.id, label(r)])];
 const confirmDel = () => confirm(tr('هل أنت متأكد من الحذف؟', 'Delete this record?'));
 
@@ -424,6 +427,7 @@ const partyOpts = async types => refOpts((await api('GET', 'parties')).filter(p 
 const CROLE = { main: ['مقاول رئيسي', 'Main Contractor'], sub: ['مقاول باطن', 'Subcontractor'] };
 const projectFields = async () => [
   { k: 'code', ar: 'رمز المشروع', en: 'Code', def: '' }, { k: 'name', ar: 'اسم المشروع', en: 'Project name', req: 1 },
+  { k: 'division_id', ar: 'القسم', en: 'Division', type: 'select', options: await divisionOpts() },
   { k: 'client_id', ar: 'العميل', en: 'Client', type: 'select', options: await partyOpts(['client']) }, { k: 'location', ar: 'الموقع', en: 'Location' },
   { k: 'emirate', ar: 'الإمارة (لإقرار الضريبة)', en: 'Emirate (for VAT return)', type: 'select', options: Object.entries(EMIRATES).map(([k, v]) => [k, tr(...v)]) },
   { k: 'contract_role', ar: 'دورنا في العقد (يُقترح لعروض الأسعار)', en: 'Our contract role (default for quotations)', type: 'select', options: [['', '—'], ...Object.entries(CROLE).map(([k, v]) => [k, tr(...v)])] },
@@ -466,10 +470,10 @@ PAGES.projects = async id => {
       ${rows.map(p => `<tr class="click" onclick="go('projects/${p.id}')"><td>${esc(p.code || '')}</td><td>${esc(p.name)}</td><td>${esc(p.location || '')}</td><td>${tag(p.status)}</td></tr>`).join('') || `<tr><td colspan="4" class="muted">${tr('لا توجد مشاريع', 'No projects yet')}</td></tr>`}</tbody></table></div>`);
     return;
   }
-  const rows = await api('GET', 'project-summary');
+  const [rows, divs] = await Promise.all([api('GET', 'project-summary'), api('GET', 'divisions').catch(() => [])]);
   const c = await crud({ title: tr('المشاريع', 'Projects'), table: 'projects', load: async () => rows, extra: xl('projects'),
     fields: projectFields,
-    cols: [{ ar: 'الرمز', en: 'Code', k: 'code' }, { ar: 'المشروع', en: 'Project', k: 'name' }, { ar: 'الحالة', en: 'Status', f: r => tag(r.status) },
+    cols: [{ ar: 'الرمز', en: 'Code', k: 'code' }, { ar: 'المشروع', en: 'Project', k: 'name' }, { ar: 'القسم', en: 'Division', f: r => esc(divisionName(divs, r.division_id)) }, { ar: 'الحالة', en: 'Status', f: r => tag(r.status) },
       { ar: 'قيمة العقد', en: 'Contract', n: 1, f: r => money(r.contract_value) }, { ar: 'المفوتر', en: 'Invoiced', n: 1, f: r => money(r.invoiced) },
       { ar: 'التكلفة', en: 'Cost', n: 1, f: r => money(r.cost) }, { ar: 'الربح', en: 'Profit', n: 1, f: r => `<span class="${r.profit >= 0 ? 'pos' : 'neg'}">${money(r.profit)}</span>` }] });
   c.setRow(id => go('projects/' + id));
@@ -722,6 +726,7 @@ const pdfDoc = (kind, r) => window.open(`/api/doc/${kind}/${r.id}/pdf`, '_blank'
 const billFields = async (pre = {}) => [
   { k: 'date', ar: 'التاريخ', en: 'Date', type: 'date', def: today() }, { k: 'party_id', ar: 'المورد', en: 'Supplier', type: 'select', options: await partyOpts(['supplier', 'subcontractor']) },
   { k: 'project_id', ar: 'المشروع', en: 'Project', type: 'select', def: pre.project_id, options: refOpts(await api('GET', 'projects'), p => `${p.code || ''} ${p.name}`) },
+  { k: 'division_id', ar: 'القسم (لمصروف بدون مشروع؛ فارغ = مصروف عام للشركة)', en: 'Division (for an expense with no project; empty = company overhead)', type: 'select', options: await divisionOpts() },
   { k: 'category', ar: 'البند', en: 'Category', type: 'select', options: Object.entries(CATS).map(([k, v]) => [k, tr(...v)]) },
   { k: 'description', ar: 'الوصف', en: 'Description', full: 1 }, { k: 'amount', ar: 'المبلغ (بدون ضريبة)', en: 'Amount (ex VAT)', type: 'number', def: 0 },
   { k: 'vat_amount', ar: 'ضريبة القيمة المضافة (إن وجدت)', en: 'VAT amount (if any)', type: 'number', def: 0 }, { k: 'reference', ar: 'رقم فاتورة المورد', en: 'Supplier invoice no.' }];
@@ -836,6 +841,7 @@ PAGES.employees = async () => {
       { k: 'passport_no', ar: 'رقم الجواز', en: 'Passport no.' }, { k: 'nationality', ar: 'الجنسية', en: 'Nationality' },
       { k: 'join_date', ar: 'تاريخ الالتحاق', en: 'Join date', type: 'date' }, { k: 'end_date', ar: 'تاريخ انتهاء الخدمة', en: 'End of service date', type: 'date' },
       { k: 'status', ar: 'الحالة', en: 'Status', type: 'select', options: [['active', tr(...STATUS.active)], ['left', tr(...STATUS.left)]] },
+      { k: 'division_id', ar: 'القسم (لمن ليس على مشروع: المكتب، الورشة)', en: 'Division (for staff not on a project: office, workshop)', type: 'select', options: await divisionOpts() },
       { k: 'project_id', ar: 'تحميل التكلفة على', en: 'Cost charged to', type: 'select', options: [['', tr('عمومي — الإدارة / كل الشركة (مصاريف عمومية)', 'General — head office / whole company (overheads)')], ...refOpts(projects, p => `${p.code || ''} ${p.name}`, false)] },
       ...(ME.role === 'office_admin' ? [] : [                         // pay and bank details: set by the administrator / HR (the server ignores them from her)
       { k: 'basic', ar: 'الراتب الأساسي', en: 'Basic wage', type: 'number', def: 0 }, { k: 'housing', ar: 'بدل سكن', en: 'Housing allowance', type: 'number', def: 0 }, { k: 'transport', ar: 'بدل مواصلات', en: 'Transport allowance', type: 'number', def: 0 },

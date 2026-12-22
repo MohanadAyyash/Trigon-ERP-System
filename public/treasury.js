@@ -51,3 +51,34 @@ PAGES.guarantees = async () => {
       { ar: 'المستفيد', en: 'Beneficiary', k: 'beneficiary' }, { ar: 'البنك', en: 'Bank', k: 'bank' }, { ar: 'القيمة', en: 'Amount', n: 1, f: g => money(g.amount) }, { ar: 'الهامش', en: 'Margin', n: 1, f: g => money(g.margin) },
       { ar: 'الانتهاء', en: 'Expiry', f: g => esc(g.expiry_date || '') + when(g) }, { ar: 'الحالة', en: 'Status', f: g => tr(...(GSTAT[g.status] || ['', ''])) }] });
 };
+
+// Division performance (Buildings, Roads…): profit to date per division — its projects plus its own expenses and office salaries;
+// what belongs to no division is shown apart. The administrator adds and renames divisions here.
+PAGES.divisions = async () => {
+  const [d, divs] = await Promise.all([api('GET', 'divisions/report'), api('GET', 'divisions')]);
+  const nm = r => tr(r.name_ar, r.name_en), pl = v => `<span class="${v >= 0 ? 'pos' : 'neg'}">${money(v)}</span>`;
+  const line = (r, b) => `<tr${b ? ' style="font-weight:600"' : ''}><td>${esc(nm(r))}</td><td class="n">${r.active_projects} / ${r.projects}</td><td class="n">${money(r.contract_value)}</td><td class="n">${money(r.invoiced)}</td>
+    <td class="n">${money(r.project_cost)}</td><td class="n">${money(r.overhead_bills)}</td><td class="n">${money(r.overhead_payroll)}</td><td class="n">${pl(r.profit)}</td><td class="n">${r.margin}%</td>
+    <td class="n">${money(r.receivable)}</td><td class="n">${money(r.payable)}</td></tr>`;
+  main(`<div class="bar"><h1>${tr('أداء الأقسام', 'Division performance')}</h1></div>
+  <p class="muted">${tr('الربح حتى اليوم لكل قسم = المفوتر على مشاريعه − (تكلفة مشاريعه + مصروفاته بدون مشروع + رواتب موظفيه غير المحمّلة على مشروع). أرقام المشاريع هي نفسها في صفحة المشاريع. "بدون قسم" = مصروفات الشركة العامة والمشاريع التي لم يُحدَّد قسمها.',
+    'Profit to date per division = invoiced on its projects − (its projects\' cost + its expenses with no project + salaries of its staff not charged to a project). Project figures are the same as on the Projects page. "No division" = company overheads and projects with no division set.')}</p>
+  <div class="tw"><table><thead><tr><th>${tr('القسم', 'Division')}</th><th class="n">${tr('مشاريع نشطة / الكل', 'Active / all projects')}</th><th class="n">${tr('قيمة العقود', 'Contract value')}</th><th class="n">${tr('المفوتر', 'Invoiced')}</th>
+    <th class="n">${tr('تكلفة المشاريع', 'Project cost')}</th><th class="n">${tr('مصروفات بدون مشروع', 'Expenses, no project')}</th><th class="n">${tr('رواتب بدون مشروع', 'Salaries, no project')}</th>
+    <th class="n">${tr('الربح', 'Profit')}</th><th class="n">${tr('الهامش', 'Margin')}</th><th class="n">${tr('مستحق من العملاء', 'Receivable')}</th><th class="n">${tr('مستحق للموردين', 'Payable')}</th></tr></thead><tbody>
+    ${d.rows.map(r => line(r)).join('')}${line(d.total, true)}</tbody></table></div>
+  ${ME.role === 'admin' ? `<div class="card" style="margin-top:16px"><h2>${tr('الأقسام', 'Divisions')}</h2>
+    <div class="tw"><table><tbody>${divs.map(x => `<tr><td>${esc(x.name_ar)}</td><td>${esc(x.name_en)}</td><td>${x.active ? '' : tr('غير نشط', 'inactive')}</td><td><button class="btn sec sm" data-dv="${x.id}">${tr('تعديل', 'Edit')}</button></td></tr>`).join('')}</tbody></table></div>
+    <button class="btn" id="dvadd">${tr('إضافة قسم', 'Add division')}</button></div>` : ''}`);
+  const form = x => {
+    const m = modal(`<h2>${x ? tr('تعديل القسم', 'Edit division') : tr('إضافة قسم', 'Add division')}</h2>
+      <label>${tr('الاسم بالعربية', 'Arabic name')}<input id="dar" value="${esc(x ? x.name_ar : '')}"></label><label>${tr('الاسم بالإنجليزية', 'English name')}<input id="den" value="${esc(x ? x.name_en : '')}"></label>
+      ${x ? `<label><input type="checkbox" id="dact" ${x.active ? 'checked' : ''}> ${tr('نشط (يظهر في القوائم)', 'Active (shown in the lists)')}</label>` : ''}
+      <div class="acts"><button class="btn" id="save">${tr('حفظ', 'Save')}</button><button class="btn sec" id="cancel">${tr('إلغاء', 'Cancel')}</button></div>`);
+    $('#cancel', m).onclick = closeModal;
+    $('#save', m).onclick = guard(async () => { const b = { name_ar: $('#dar', m).value, name_en: $('#den', m).value }; if (x) b.active = $('#dact', m).checked;
+      await api(x ? 'PUT' : 'POST', x ? 'divisions/' + x.id : 'divisions', b); closeModal(); render(); });
+  };
+  if ($('#dvadd')) $('#dvadd').onclick = () => form(null);
+  document.querySelectorAll('[data-dv]').forEach(b => b.onclick = () => form(divs.find(x => x.id === +b.dataset.dv)));
+};
