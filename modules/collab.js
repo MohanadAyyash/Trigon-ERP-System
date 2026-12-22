@@ -183,7 +183,9 @@ module.exports = ctx => {
           if (entity === 'project') return sc.projects.has(id);
           if (entity === 'employee') return sc.emps.has(id);
           if (entity === 'task') { const t = db.prepare('SELECT project_id FROM tasks WHERE id=?').get(id); return !!t && (t.project_id == null || sc.projects.has(t.project_id)); }
-          return true;
+          if (entity === 'party') return true;
+          const kind = { invoice: 'invoices', quote: 'quotes', bill: 'bills', po: 'purchase_orders', subcontract: 'subcontracts', tender: 'tenders' }[entity];   // money records: their own projects only
+          const pid = kind && ctx.recordProject ? ctx.recordProject(kind, id) : null; return pid != null && sc.projects.has(+pid);
         };
         if (m === 'GET' && !mayNote(String(q.get('entity')), +q.get('id'))) return send(res, 403, { error: 'your role does not allow this action' }), true;
         if (m === 'GET') return send(res, 200, db.prepare('SELECT id,username,body,created,user_id FROM notes WHERE entity=? AND entity_id=? ORDER BY id DESC LIMIT 200').all(String(q.get('entity')), +q.get('id'))), true;

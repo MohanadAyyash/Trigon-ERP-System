@@ -75,8 +75,7 @@ module.exports = ctx => {
     const amount = round(+x.amount); if (!(amount > 0)) bad('Enter the amount');
     if (!String(x.purpose || '').trim()) bad('Write what the petty cash is for');
     const r = db.prepare('INSERT INTO petty_requests(employee_id,amount,purpose,status,requested_by,requested_by_id,created) VALUES(?,?,?,?,?,?,?)').run(+eid, amount, String(x.purpose).trim().slice(0, 300), 'pending', me.username, me.id, now());
-    const ids = db.prepare("SELECT id, role FROM users WHERE COALESCE(disabled,0)=0 AND role IN ('admin','manager','accountant')").all()
-      .filter(u => u.role !== 'accountant' || (ctx.staffApproval.accountantLimit() && amount <= ctx.staffApproval.accountantLimit() + 0.005)).map(u => u.id).filter(i => i !== me.id);
+    const ids = ctx.staffApproval.approverIds(amount, eid).filter(i => i !== me.id);
     ping(ids, 'طلب عهدة بانتظار موافقتك / Petty cash request to approve', `${emp(eid).name} — ${money(amount)} AED — ${String(x.purpose).trim()}`, '#claims');
     return Number(r.lastInsertRowid);
   }

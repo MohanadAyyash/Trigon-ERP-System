@@ -24,6 +24,7 @@ server.listen(0, async () => {
     const proj = ok(await call('POST', 'projects', { name: 'Dubai South roads', status: 'active', site_lat: 25.0, site_lng: 55.0, site_radius: 300 })).id;
     const e1 = ok(await call('POST', 'employees', { name: 'Imran Qureshi', join_date: '2025-01-01', basic: 3000, housing: 1000, other_allowance: 500, project_id: proj, manager_user_id: pm1 })).id;
     ok(await call('POST', 'users', { username: 'imran', password: 'pass1234', role: 'employee', employee_id: e1 }));
+    for (const u of require('./server.js').ctx.db.prepare("SELECT id FROM users WHERE role='manager'").all()) for (const pp of require('./server.js').ctx.db.prepare('SELECT id FROM projects').all()) require('./server.js').ctx.db.prepare('INSERT OR IGNORE INTO user_projects VALUES(?,?)').run(u.id, pp.id);   // project managers work on the projects assigned to them
     for (const u of ['pm1', 'hr1', 'imran']) await login(u);
 
     // ---- leave: line manager → HR

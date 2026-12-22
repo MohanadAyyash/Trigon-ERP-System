@@ -77,7 +77,8 @@ module.exports = ctx => {
       if (q.accepted_at || q.rejected_at) return send(res, 409, { error: 'This quotation was already answered' }), true;
       if (expired(q)) return send(res, 410, { error: 'This quotation has expired' }), true;
       const x = await readBody(req, 300000);
-      const staff = [...new Set([q.shared_by, ...db.prepare("SELECT id FROM users WHERE role IN ('admin','manager') AND COALESCE(disabled,0)=0").all().map(u => u.id)].filter(Boolean))];
+      const staff = [...new Set([q.shared_by, ...db.prepare("SELECT id, role FROM users WHERE role IN ('admin','manager') AND COALESCE(disabled,0)=0").all()
+        .filter(u => u.role !== 'manager' || (q.project_id != null && db.prepare('SELECT 1 FROM user_projects WHERE user_id=? AND project_id=?').get(u.id, q.project_id))).map(u => u.id)].filter(Boolean))];   // project managers: their own projects' quotations only
       const tender = db.prepare('SELECT * FROM tenders WHERE quote_id=?').get(q.id);
       if (m[3] === 'accept') {
         const name = String(x.name || '').trim();
