@@ -68,6 +68,51 @@ server.listen(0, async () => {
     await as('acc', async () => ok(await call('GET', 'divisions/report'), 'accountant reads it'));
     await as('pmgr', async () => assert.equal((await call('GET', 'divisions/report')).s, 403, 'company figures: not the project manager\'s'));
 
+    // ---- the division chosen at the top of the page (?_division=): lists only, never reports ----
+    const D = (u, d) => `${u}${u.includes('?') ? '&' : '?'}_division=${d}`;
+    const names = async (u, d, k = 'name') => ok(await call('GET', D(u, d))).map(r => r[k]).sort();
+    assert.deepEqual(await names('projects', BLD), ['Villa']); assert.deepEqual(await names('projects', RD), ['Road link']);
+    assert.deepEqual(await names('project-summary', BLD), ['Villa'], 'the Projects page list');
+    assert.deepEqual((await names('invoices', BLD, 'project_id')), [pB]);
+    assert.deepEqual(ok(await call('GET', D('bills', RD))).map(b => +b.amount).sort((x, y) => x - y), [3000, 20000], 'its projects\' bills and its own expenses; not the company overhead');
+    assert.deepEqual(ok(await call('GET', D('employees', BLD))).map(e => e.id), [off], 'its office staff');
+    assert.deepEqual(ok(await call('GET', D('payroll?month=2026-10', BLD))).map(r => r.employee_id), [off]);
+    assert.equal(ok(await call('GET', D('payroll?month=2026-10', RD))).length, 0);
+    assert.equal(ok(await call('GET', D('parties', BLD))).length, 2, 'clients and suppliers are not a division matter');
+    assert.equal(ok(await call('GET', 'bills')).length, 6, 'without a choice: everything');
+    assert.deepEqual(ok(await call('GET', D('divisions/report', BLD))), rep, 'a report is never cut down');
+    { const r = await fetch(base + D('invoices', BLD), { headers: { cookie } }); assert.equal(r.headers.get('x-division-applied'), '1', 'the page is told the list was filtered');
+      const r2 = await fetch(base + D('divisions/report', BLD), { headers: { cookie } }); assert.equal(r2.headers.get('x-division-applied'), null, 'and when it was not'); }
+    await as('pmgr', async () => assert.equal(ok(await call('GET', D('bills', RD))).length, 0, 'a project-limited user keeps their own scope'));
+
+    // ---- in the browser: the choice at the top, and the filters on a list (skipped where no Chromium is installed, e.g. CI) ----
+    let browser = null; try { browser = await require(process.env.PLAYWRIGHT_PATH || 'playwright').chromium.launch({ executablePath: process.env.CHROME_PATH || undefined }); } catch { browser = null; }
+    if (browser) {
+      try {
+        for (let i = 0; i < 4; i++) ok(await bill({ project_id: pB, amount: 100 + i, date: `2026-11-0${i + 1}` }));
+        const ctx2 = await browser.newContext(); await ctx2.addCookies([{ name: 'sid', value: sessions.boss.split('=')[1], url: base.replace('/api/', '') }]);
+        const pg = await ctx2.newPage(); const errs = []; pg.on('pageerror', e => errs.push(e.message));
+        await pg.goto(base.replace('/api/', '/#bills')); await pg.waitForSelector('#divsel'); await pg.waitForSelector('.flt');
+        const rowsShown = () => pg.$$eval('#main .tw > table > tbody > tr', t => t.filter(r => r.style.display !== 'none').length);
+        const expectRows = async (n, msg) => { try { await pg.waitForFunction(n => [...document.querySelectorAll('#main .tw > table > tbody > tr')].filter(r => r.style.display !== 'none').length === n, n, { timeout: 15000 }); } catch { /* reported below */ } assert.equal(await rowsShown(), n, msg); };
+        await expectRows(10, 'all bills');
+        await pg.selectOption('#divsel', String(BLD)); await pg.waitForSelector('#divnote');
+        await expectRows(6, 'Buildings: the villa\'s bills and the division\'s own (the pickup)');
+        assert.match(await pg.textContent('#divnote'), /المباني|Buildings/);
+        await pg.fill('.flt [data-f=from]', '2026-11-02'); await pg.dispatchEvent('.flt [data-f=from]', 'input');
+        await expectRows(3, 'date range on the list');
+        await pg.click('.flt [data-f=x]'); await expectRows(6, 'filters cleared');
+        const projSel = await pg.$$eval('.flt select', ss => { const s = ss.find(x => [...x.options].some(o => o.textContent === 'Villa')); return s ? s.dataset.f : null; });
+        assert.ok(projSel, 'a choice for the Project column');
+        await pg.selectOption(`.flt [data-f=${projSel}]`, { label: 'Villa' }); await pg.dispatchEvent(`.flt [data-f=${projSel}]`, 'input');
+        await expectRows(5, 'one project chosen'); await pg.click('.flt [data-f=x]');
+        await pg.goto(base.replace('/api/', '/#vat')); await pg.waitForSelector('#divnote');
+        assert.match(await pg.textContent('#divnote'), /للشركة كلها|company-wide/, 'a report says it is company-wide');
+        assert.deepEqual(errs, []);
+        console.log('  browser: division choice and list filters work');
+      } finally { await browser.close(); }
+    } else console.log('  (browser check skipped: no Chromium here)');
+
     // ---- delete an unused division ----
     ok(await call('DELETE', `divisions/${MAR}`));
     assert.ok(!ok(await call('GET', 'divisions')).some(d => d.id === MAR));

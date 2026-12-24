@@ -361,6 +361,7 @@ const gzipOk = res => zlib.gzipSync && /\bgzip\b/.test((res.req && res.req.heade
 const send = (res, code, body, headers = {}) => {
   const isObj = typeof body === 'object' && !Buffer.isBuffer(body);
   if (isObj && res._scope && code === 200) body = scopeFilter(res._scope, body);
+  if (isObj && res._division && code === 200 && Array.isArray(body)) { body = divisionFilter(res._division, body); headers = { ...headers, 'X-Division-Applied': '1' }; }
   let out = isObj ? JSON.stringify(body) : body;
   const h = { 'Content-Type': isObj ? 'application/json; charset=utf-8' : 'text/plain; charset=utf-8', ...headers };
   if (isObj && out.length > 2048 && gzipOk(res)) { out = zlib.gzipSync(out); h['Content-Encoding'] = 'gzip'; h.Vary = 'Accept-Encoding'; }   // big lists load faster on mobile data
@@ -371,6 +372,26 @@ const readBody = (req, max = 5e6) => req._body !== undefined ? Promise.resolve(r
   let b = '', over = false; req.on('data', c => { if (over) return; b += c; if (b.length > max) { over = true; b = ''; no(Object.assign(new Error('the request is too large'), { status: 413 })); req.resume(); } });
   req.on('end', () => { if (over) return; try { ok(b ? JSON.parse(b) : {}); } catch (e) { no(Object.assign(new Error('invalid request body'), { status: 400 })); } });
 });
+
+// ---- the division chosen at the top of the page (?_division=<id> on a GET, users who see every division) ----
+// A list (an array answer) keeps the rows of that division: by the row's project, else its own division (expenses with no project,
+// office staff), else its employee's or subcontract's project. A row that has such a field but no division (company-wide) is dropped;
+// rows with none of these fields (clients, accounts…) are kept. Answers that are not lists (reports, totals) are never filtered: the
+// page says so (X-Division-Applied tells it which answers were).
+function divisionFilter(dv, rows) {
+  const proj = new Map(db.prepare('SELECT id, division_id FROM projects').all().map(r => [r.id, r.division_id]));
+  const emp = new Map(db.prepare('SELECT id, project_id, division_id FROM employees').all().map(r => [r.id, (r.project_id && proj.get(r.project_id)) || r.division_id]));
+  const sub = new Map(db.prepare('SELECT id, project_id FROM subcontracts').all().map(r => [r.id, r.project_id]));
+  const of = x => {
+    if (dv.res === 'project-summary' || dv.res === 'projects') return proj.get(x.id) ?? x.division_id ?? null;
+    if (x.project_id != null) return proj.get(+x.project_id) ?? null;
+    if (x.division_id != null) return x.division_id;
+    if (x.employee_id != null) return emp.get(+x.employee_id) ?? null;
+    if (x.subcontract_id != null) return proj.get(sub.get(+x.subcontract_id)) ?? null;
+    return ['project_id', 'division_id', 'employee_id', 'subcontract_id'].some(k => k in x) ? null : undefined;   // undefined: not a division matter
+  };
+  return rows.filter(x => { if (!x || typeof x !== 'object' || Array.isArray(x)) return true; const d = of(x); return d === undefined || +d === dv.id; });
+}
 
 // ---- site roles (site engineer, foreman) work only on the projects assigned to them in Users ----
 db.exec('CREATE TABLE IF NOT EXISTS user_projects(user_id INTEGER, project_id INTEGER, PRIMARY KEY(user_id, project_id))');
@@ -623,6 +644,7 @@ async function api(req, res, url) {
   const scope = siteScope(me);
   // approvals: the requests assigned to this user as line manager by the approval flow (the module checks each one), wherever the employee works
   if (scope && a !== 'me' && !(scope.money && a === 'approvals')) { if (!await scopeCheck(scope, req, method, url, a, b)) return send(res, 403, { error: 'this project is not assigned to you' }); res._scope = scope; }   // own records (me/…) are limited to the user's own employee, not to the assigned projects
+  if (!scope && method === 'GET' && me.role !== 'employee' && /^\d+$/.test(url.searchParams.get('_division') || '')) res._division = { id: +url.searchParams.get('_division'), res: a };   // the division chosen at the top of the page
   if (ctx.periodGuard) await ctx.periodGuard(req, method, url, parts);          // closed accounting period
   if (ctx.spendGuard) await ctx.spendGuard(req, method, url, parts, me);        // purchase orders / payments above the approval limit
 
