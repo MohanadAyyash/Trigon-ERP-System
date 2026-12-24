@@ -269,7 +269,7 @@ Menu: **Settings** → company card (administrator). These texts are printed on 
 |---|---|
 | **Admin** | Everything, including settings, users and voiding tax invoices |
 | **Accountant** | Finance and accounting; no users or settings |
-| **Project manager** | Projects, purchasing, attendance; no payroll or tax |
+| **Project manager** | Only the projects assigned to them, with their money, purchasing and crews; no company-wide figures, payroll or tax. See 3.1.3 |
 | **Quantity surveyor** | Tenders, quotations, projects, invoices (sees values) |
 | **Site engineer** | Assigned projects only, BOQ progress, site diary, RFQs, stock — no money figures |
 | **Foreman** | Attendance of their crew and site diary of assigned projects |
@@ -297,6 +297,16 @@ The office administrator prepares the work; the **admin approves, pays and posts
 - **Set**: choose employees and / or user accounts and press **Save the list**. **Back to the default** clears it.
 - The person's name still appears where they approve or hold petty cash, and **their petty cash custody stays open** for expenses entered for their approval.
 - The admin prepares and approves the restricted persons' payroll lines.
+
+#### 3.1.3 Project manager
+A project manager is an employee like the others: they see **the money of their own projects only**, the projects the admin assigns in **Settings → Users → Projects**.
+
+| | |
+|---|---|
+| **Sees and works on (own projects)** | The project, its contract value, budget and costs · sales invoices and their receipts · supplier bills and their payments · RFQs and purchase orders (a new purchase order must be on one of their projects) · subcontracts, certificates and payment applications · files attached to their projects' records · attendance of their projects' crews, and expense claims and petty cash requests of those crews only |
+| **Does not see** | The dashboard with company figures · cash-flow forecast · post-dated cheques · bank guarantees · ageing and statements · bank accounts · tenders · everyone's petty cash · any quotation, supplier bill, purchase order or payment **with no project** or of a project not assigned to them · supplier payment approvals |
+
+After the update, a project manager with no assigned projects **sees no project**. Assign each project manager their projects in **Settings → Users → Projects**.
 
 ### 3.2 Add a user
 1. **Settings** → **Users & roles** → **+ User**.

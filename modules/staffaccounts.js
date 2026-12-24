@@ -46,16 +46,21 @@ module.exports = ctx => {
     if (me.role === 'admin') return null;
     if (!['manager', 'accountant'].includes(me.role)) return 'Your role cannot approve';
     if (!me.employee_id) return 'Link your account to your employee record (Settings → Users → Employee) before approving — so a request of your own can never be approved by you';
-    if (me.role === 'manager') return null;
+    if (me.role === 'manager') {                                            // the project manager: the crews of their own projects only
+      const sc = ctx.siteScope ? ctx.siteScope(me) : null;
+      return sc && !sc.emps.has(+employeeId) ? 'This employee does not work on a project assigned to you — the administrator or the accountant approves it' : null;
+    }
     if (requestedById && +requestedById === +me.id) return 'The accountant cannot approve a claim he entered — the manager or the administrator approves it';
     const l = accLimit(), seen = round(Math.max(amount, +dayTotal || 0));
     if (!l) return 'The accountant\'s approval limit is not set (Settings) — the manager or the administrator approves it';
     if (seen > l + 0.005) return seen > amount + 0.005 ? `With this employee's other requests of the same day (${money(seen)}) it is above the accountant's approval limit (${money(l)}) — the manager or the administrator approves it` : `Above the accountant's approval limit (${money(l)}) — the manager or the administrator approves it`;
     return null;
   }
-  ctx.staffApproval = { block: approvalBlock, accountantLimit: accLimit };
-  const approverIds = amount => db.prepare("SELECT id, role FROM users WHERE COALESCE(disabled,0)=0 AND role IN ('admin','manager','accountant')").all()
-    .filter(u => u.role !== 'accountant' || (accLimit() && amount <= accLimit() + 0.005)).map(u => u.id);
+  // who is told about a request to approve: the administrators, the accountants within their limit, and the project managers of the employee's project
+  const approverIds = (amount, employeeId) => db.prepare("SELECT id, role FROM users WHERE COALESCE(disabled,0)=0 AND role IN ('admin','manager','accountant')").all()
+    .filter(u => u.role !== 'accountant' || (accLimit() && amount <= accLimit() + 0.005))
+    .filter(u => u.role !== 'manager' || !ctx.siteScope || (s => !s || s.emps.has(+employeeId))(ctx.siteScope(u))).map(u => u.id);
+  ctx.staffApproval = { block: approvalBlock, accountantLimit: accLimit, approverIds };
   const ping = (ids, title, body, url) => { if (ctx.notify && ids.length) ctx.notify(ids, { title, body, url }).catch(() => {}); };
 
   // ---------------- claims ----------------
@@ -97,7 +102,7 @@ module.exports = ctx => {
       .run(c.employee_id, c.date, c.description, c.amount, c.vat_amount, c.category, c.project_id, c.party_id, c.reference, 'pending', me.username, me.id, now());
     const id = Number(r.lastInsertRowid);
     if (c.paid_from === 'custody') db.prepare("UPDATE expense_claims SET paid_from='custody' WHERE id=?").run(id);
-    ping(approverIds(total(c)).filter(u => u !== me.id), 'مطالبة مصروف بانتظار موافقتك / Expense claim to approve', `${emp(c.employee_id).name} — ${c.description} — ${money(total(c))} AED`, '#claims');
+    ping(approverIds(total(c), c.employee_id).filter(u => u !== me.id), 'مطالبة مصروف بانتظار موافقتك / Expense claim to approve', `${emp(c.employee_id).name} — ${c.description} — ${money(total(c))} AED`, '#claims');
     return id;
   }
   function saveReceipt(c, body, me, req) {

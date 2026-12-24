@@ -41,7 +41,7 @@ module.exports = ctx => {
     // the words that must all appear (month names, "رواتب / payroll" and currency words are not required for a month / amount query)
     const STOP = new Set(['رواتب', 'راتب', 'الرواتب', 'كشف', 'payroll', 'salaries', 'salary', 'aed', 'درهم']);
     const words = qn.split(' ').filter(w => w && !STOP.has(w));
-    const sc = ctx.siteScope(me), money = !sc;                         // site roles never see amounts (as in their sections)
+    const sc = ctx.siteScope(me), money = !sc || sc.money;            // site roles never see amounts (as in their sections); the project manager sees those of their projects
     const read = res => can(me.role, 'GET', res);
     const inScope = pid => !sc || (pid != null && sc.projects.has(+pid));
     const near = v => amount != null && v != null && Math.abs(+v - amount) < 0.005;
@@ -69,7 +69,7 @@ module.exports = ctx => {
       title: x.number, sub: [x.client_name, x.project_name].filter(Boolean).join(' · '), date: x.date, amount: x.total, route: 'quotes', open: { type: 'quote', id: x.id } }));
     if (read('bills')) add('bill', e.bills.filter(b => inScope(b.project_id)), b => ({ id: b.id, rank: rank([b.reference], [b.party_name, b.description, b.project_name, b.date], [b.total, b.amount, b.balance]),
       title: b.reference || b.description || `#${b.id}`, sub: [b.party_name, b.reference ? b.description : '', b.project_name].filter(Boolean).join(' · '), date: b.date, amount: b.total, route: 'bills', open: { type: 'bill', id: b.id } }));
-    if (read('payments')) add('payment', e.payments.filter(() => !sc), p => ({ id: p.id, rank: rank([p.reference], [p.party_name, p.ref_label, p.notes, p.date], [p.amount]),
+    if (read('payments')) add('payment', e.payments.filter(p => !sc || (sc.money && inScope(p.project_id))), p => ({ id: p.id, rank: rank([p.reference], [p.party_name, p.ref_label, p.notes, p.date], [p.amount]),
       title: p.reference || p.ref_label || `#${p.id}`, tag: p.kind === 'in' ? 'in' : 'out', sub: [p.party_name, p.ref_label].filter(Boolean).join(' · '), date: p.date, amount: p.amount, route: 'payments', open: { type: 'row', id: p.id } }));
     if (read('purchase_orders') && ctx.poView) add('po', db.prepare('SELECT * FROM purchase_orders').all().filter(p => inScope(p.project_id)).map(ctx.poView), p => ({ id: p.id,
       rank: rank([p.number], [p.supplier_name, p.project_name, p.notes, p.date], [p.total, p.subtotal]), title: p.number, sub: [p.supplier_name, p.project_name].filter(Boolean).join(' · '), date: p.date, amount: p.total, route: 'po', open: { type: 'row', id: p.id } }));
