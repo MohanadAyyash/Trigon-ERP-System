@@ -24,7 +24,7 @@ window.notesPanel = notesPanel;
 // ---- task editor ----
 async function taskModal(t, defaults = {}) {
   const us = await users(), projects = await api('GET', 'projects').catch(() => []);
-  const canEdit = !t || ['admin', 'manager', 'hr', 'accountant'].includes(ME.role) || t.created_by === ME.id;
+  const canEdit = !t || ['admin', 'manager', 'division_manager', 'hr', 'accountant'].includes(ME.role) || t.created_by === ME.id;
   const f = [{ k: 'title', ar: 'المهمة', en: 'Task', req: 1, full: 1 }, { k: 'assignee_user_id', ar: 'المسؤول', en: 'Assignee', type: 'select', options: refOpts(us, u => u.display_name || u.username) },
     { k: 'due_date', ar: 'الموعد النهائي', en: 'Due date', type: 'date' }, { k: 'status', ar: 'الحالة', en: 'Status', type: 'select', options: Object.entries(TST).map(([k, v]) => [k, tr(...v)]) },
     { k: 'tag', ar: 'التصنيف', en: 'Tag', type: 'select', options: [['', '—'], ...Object.entries(TTAG).map(([k, v]) => [k, tr(...v)])] }, { k: 'project_id', ar: 'المشروع', en: 'Project', type: 'select', options: refOpts(projects, p => `${p.code || ''} ${p.name}`) },
@@ -78,7 +78,7 @@ projectDetail = async id => {
     return;
   }
   const [b, ups, tasks, us] = await Promise.all([api('GET', `projects/${id}/budget`), api('GET', `projects/${id}/updates`), api('GET', `tasks?project_id=${id}`), users()]);
-  const edit = ['admin', 'accountant', 'manager'].includes(ME.role), F = b.forecast;
+  const edit = ['admin', 'accountant', 'manager', 'division_manager'].includes(ME.role), F = b.forecast;
   const bc = document.createElement('div'); bc.className = 'card';
   bc.innerHTML = `<h2>${tr('الميزانية والتوقعات', 'Budget & forecast')}</h2>
     <div class="grid">${[[tr('الميزانية', 'Budget'), b.totals.budget], [tr('الفعلي', 'Actual'), b.totals.actual], [tr('ملتزم به (أوامر شراء ومقاولو باطن)', 'Committed (POs & subcontracts)'), b.totals.committed], [tr('التكلفة المتوقعة عند الإنجاز', 'Forecast cost at completion'), F.cost_at_completion], [tr('الربح المتوقع', 'Forecast margin'), F.margin]].map(([l, v], i) => `<div class="kpi"><div class="l">${l}</div><div class="v ${i === 3 && F.over_budget ? 'bad' : i === 4 ? (v >= 0 ? 'ok' : 'bad') : ''}">${money(v)}</div></div>`).join('')}</div>

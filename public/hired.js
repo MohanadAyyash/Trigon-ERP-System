@@ -1,7 +1,7 @@
 // Hired labour (supplier / daily workers) and rented equipment: agreements, daily hours, supplier invoice matching, daily pay.
 PAGES.hired = async () => {
   const type = sessionStorage.hireType === 'equipment' ? 'equipment' : 'labour', eq = type === 'equipment';
-  const money_ = ['admin', 'accountant', 'manager', 'viewer', 'qs'].includes(ME.role), office = ['admin', 'accountant', 'manager', 'procurement'].includes(ME.role), fin = ['admin', 'accountant'].includes(ME.role), canLog = !['viewer', 'qs', 'storekeeper'].includes(ME.role);
+  const money_ = ['admin', 'accountant', 'manager', 'division_manager', 'viewer', 'qs'].includes(ME.role), office = ['admin', 'accountant', 'manager', 'division_manager', 'procurement'].includes(ME.role), fin = ['admin', 'accountant'].includes(ME.role), canLog = !['viewer', 'qs', 'storekeeper'].includes(ME.role);
   const [rows, logs, projects, parties, acc] = await Promise.all([api('GET', 'hire?type=' + type), api('GET', 'hire/logs?type=' + type), api('GET', 'projects').catch(() => []), api('GET', 'parties').catch(() => []), money_ ? api('GET', 'hire/accrued').catch(() => []) : []]);
   const active = rows.filter(r => r.status === 'active'), mine = acc.filter(a => a.type === type), kpi = (l, v, cls = '') => `<div class="kpi"><div class="l">${l}</div><div class="v ${cls}">${typeof v === 'number' ? money(v) : v}</div></div>`;
   const BAS = { month: tr('شهر', 'month'), day: tr('يوم', 'day'), hour: tr('ساعة', 'hour') };

@@ -28,7 +28,8 @@ module.exports = ctx => {
   db.exec(`CREATE TABLE IF NOT EXISTS documents(id INTEGER PRIMARY KEY, entity TEXT, entity_id INTEGER DEFAULT 0, category TEXT, name TEXT, mime TEXT, size INTEGER, data BLOB, expiry_date TEXT, uploaded_by TEXT, created TEXT)`);
   if (!db.prepare('PRAGMA table_info(documents)').all().some(x => x.name === 'doc_type')) db.exec('ALTER TABLE documents ADD COLUMN doc_type TEXT');
   ctx.DOC_TYPE_KEYS = DOC_TYPE_KEYS; ctx.normDocType = normDocType;
-  const allowed = (role, entity, write) => !!ENTITIES[entity] && (role === 'admin' || ENTITIES[entity][write ? 1 : 0].includes(role));
+  // a division manager has the project manager's rights on files, on their own division's records (inScope below)
+  const allowed = (role, entity, write) => { if (role === 'division_manager') role = 'manager'; return !!ENTITIES[entity] && (role === 'admin' || ENTITIES[entity][write ? 1 : 0].includes(role)); };
   ctx.docAllowed = allowed;                                                  // (the same rule for Microsoft 365 copies of attachments)
   // global search (modules/search.js): may this user see this document in the documents list?
   // a project-limited user (site roles, the project manager): the files of their own projects' records only; a supplier's / client's own

@@ -15,6 +15,7 @@ module.exports = ctx => {
   const addCol = (t, c, d) => { if (!db.prepare(`PRAGMA table_info(${t})`).all().some(x => x.name === c)) db.exec(`ALTER TABLE ${t} ADD COLUMN ${c} ${d}`); };
   const exists = id => !!db.prepare('SELECT 1 FROM divisions WHERE id=?').get(+id);
   // the generic create / edit of projects, employees and bills accept division_id: empty = none, otherwise a known division
+  addCol('users', 'division_id', 'INTEGER');                              // the division a division manager runs (Settings → Users)
   for (const t of ['projects', 'employees', 'bills']) {
     addCol(t, 'division_id', 'INTEGER');
     const T = TABLES[t], prev = T.check;
@@ -66,6 +67,10 @@ module.exports = ctx => {
       if (a !== 'divisions') return false;
       const m = req.method;
       if (m === 'GET' && b === 'report') {                                 // company money: administrator, accountant, viewer
+        if (me.role === 'division_manager') {                              // a division manager: their own division's line only
+          const d = (db.prepare('SELECT division_id d FROM users WHERE id=?').get(me.id) || {}).d;
+          return send(res, 200, { rows: d ? report().rows.filter(r => r.id === d) : [], total: null }), true;
+        }
         if (!['admin', 'accountant', 'viewer'].includes(me.role)) return send(res, 403, { error: 'your role does not allow this action' }), true;
         return send(res, 200, report()), true;
       }

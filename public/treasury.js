@@ -31,7 +31,7 @@ PAGES.cashflow = async () => {
 const GTYPE = { performance: ['حسن تنفيذ', 'Performance bond'], advance: ['دفعة مقدمة', 'Advance payment guarantee'], tender: ['ابتدائي / مناقصة', 'Tender (bid) bond'], retention: ['محتجزات', 'Retention bond'], other: ['أخرى', 'Other'] };
 const GSTAT = { active: ['سارية', 'Active'], released: ['مُفرج عنها', 'Released'], claimed: ['مُسيَّلة', 'Claimed'] };
 PAGES.guarantees = async () => {
-  const projects = await api('GET', 'projects').catch(() => []), can = ['admin', 'accountant', 'manager'].includes(ME.role);
+  const projects = await api('GET', 'projects').catch(() => []), can = ['admin', 'accountant', 'manager', 'division_manager'].includes(ME.role);
   const rows = await api('GET', 'bank_guarantees'), act = rows.filter(g => g.status === 'active'), sum = (l, k) => l.reduce((s, g) => s + (+g[k] || 0), 0);
   const kpi = (l, v, cls = '') => `<div class="kpi"><div class="l">${l}</div><div class="v ${cls}">${typeof v === 'number' ? money(v) : v}</div></div>`;
   const when = g => g.status !== 'active' || g.days == null ? '' : g.expired ? `<div class="neg">${tr('انتهت منذ', 'expired')} ${-g.days} ${tr('يوم', 'd')}</div>` : g.soon ? `<div class="neg">${tr('تنتهي بعد', 'expires in')} ${g.days} ${tr('يوم', 'd')}</div>` : '';
@@ -66,7 +66,7 @@ PAGES.divisions = async () => {
   <div class="tw"><table><thead><tr><th>${tr('القسم', 'Division')}</th><th class="n">${tr('مشاريع نشطة / الكل', 'Active / all projects')}</th><th class="n">${tr('قيمة العقود', 'Contract value')}</th><th class="n">${tr('المفوتر', 'Invoiced')}</th>
     <th class="n">${tr('تكلفة المشاريع', 'Project cost')}</th><th class="n">${tr('مصروفات بدون مشروع', 'Expenses, no project')}</th><th class="n">${tr('رواتب بدون مشروع', 'Salaries, no project')}</th>
     <th class="n">${tr('الربح', 'Profit')}</th><th class="n">${tr('الهامش', 'Margin')}</th><th class="n">${tr('مستحق من العملاء', 'Receivable')}</th><th class="n">${tr('مستحق للموردين', 'Payable')}</th></tr></thead><tbody>
-    ${d.rows.map(r => line(r)).join('')}${line(d.total, true)}</tbody></table></div>
+    ${d.rows.map(r => line(r)).join('')}${d.total ? line(d.total, true) : ''}</tbody></table></div>
   ${ME.role === 'admin' ? `<div class="card" style="margin-top:16px"><h2>${tr('الأقسام', 'Divisions')}</h2>
     <div class="tw"><table><tbody>${divs.map(x => `<tr><td>${esc(x.name_ar)}</td><td>${esc(x.name_en)}</td><td>${x.active ? '' : tr('غير نشط', 'inactive')}</td><td><button class="btn sec sm" data-dv="${x.id}">${tr('تعديل', 'Edit')}</button></td></tr>`).join('')}</tbody></table></div>
     <button class="btn" id="dvadd">${tr('إضافة قسم', 'Add division')}</button></div>` : ''}`);

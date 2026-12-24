@@ -270,6 +270,7 @@ Menu: **Settings** → company card (administrator). These texts are printed on 
 | **Admin** | Everything, including settings, users and voiding tax invoices |
 | **Accountant** | Finance and accounting; no users or settings |
 | **Project manager** | Only the projects assigned to them, with their money, purchasing and crews; no company-wide figures, payroll or tax. See 3.1.3 |
+| **Division manager** | Every project of their division, its staff with their pay and its expenses; not the other divisions or company-wide figures. See 3.1.4 |
 | **Quantity surveyor** | Tenders, quotations, projects, invoices (sees values) |
 | **Site engineer** | Assigned projects only, BOQ progress, site diary, RFQs, stock — no money figures |
 | **Foreman** | Attendance of their crew and site diary of assigned projects |
@@ -307,6 +308,16 @@ A project manager is an employee like the others: they see **the money of their 
 | **Does not see** | The dashboard with company figures · cash-flow forecast · post-dated cheques · bank guarantees · ageing and statements · bank accounts · tenders · everyone's petty cash · any quotation, supplier bill, purchase order or payment **with no project** or of a project not assigned to them · supplier payment approvals |
 
 After the update, a project manager with no assigned projects **sees no project**. Assign each project manager their projects in **Settings → Users → Projects**.
+
+#### 3.1.4 Division manager
+A division manager sees **everything of their division** (Buildings, for example). The admin sets the division in **Settings → Users → Division**. To upgrade a project manager: **Change role** to `division_manager`, then choose the division.
+
+| | |
+|---|---|
+| **Sees and works on** | Everything a project manager does (3.1.3), but on **every project of the division** automatically, with no project-by-project assignment · a new project they create is in their division · the division's expenses with no project and their payments · **the division's staff** (its projects' crews and its office staff) **with each employee's pay** and payroll lines, read only · their division's line in **Division performance** · expense claims and petty cash requests of their division's staff |
+| **Does not see or do** | Other divisions · company-wide figures (dashboard, cash flow, cheques, guarantees, ageing, banks, tenders) · the ledger, financial statements, partners and tax · editing employees or payroll, finalizing or paying payroll, the bank (SIF) file · actual payments and voiding tax invoices |
+
+With no division set, a division manager **sees nothing**. They approve expense claims and petty cash requests of their staff **up to their limit**: **Human resources → Expense claims → Division manager's limit** (admin). Before the limit is set, or above it, the admin approves. Purchase orders above the approval limit are still approved by the admin.
 
 ### 3.2 Add a user
 1. **Settings** → **Users & roles** → **+ User**.

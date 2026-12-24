@@ -1,6 +1,6 @@
 // Equipment running log and the project programme (Gantt).
 PAGES.equipment = async () => {
-  const money_ = ['admin', 'accountant', 'manager', 'viewer', 'qs'].includes(ME.role), canW = !['viewer', 'qs'].includes(ME.role);
+  const money_ = ['admin', 'accountant', 'manager', 'division_manager', 'viewer', 'qs'].includes(ME.role), canW = !['viewer', 'qs'].includes(ME.role);
   const [eq, projects] = await Promise.all([api('GET', 'equipment'), api('GET', 'projects').catch(() => [])]);
   const sel = +sessionStorage.eqSel || 0, logs = await api('GET', 'equipment/logs' + (sel ? '?asset_id=' + sel : '')), byP = money_ ? await api('GET', 'equipment/by-project').catch(() => []) : [];
   const KIND = { usage: tr('تشغيل', 'Usage'), fuel: tr('ديزل / وقود', 'Fuel'), maintenance: tr('صيانة', 'Maintenance') };
@@ -36,7 +36,7 @@ PAGES.equipment = async () => {
 
 // ---- programme (Gantt) ----
 PAGES.schedule = async () => {
-  const projects = await api('GET', 'projects'), canEdit = ['admin', 'accountant', 'manager', 'qs'].includes(ME.role), canProg = canEdit || ME.role === 'site_engineer';
+  const projects = await api('GET', 'projects'), canEdit = ['admin', 'accountant', 'manager', 'division_manager', 'qs'].includes(ME.role), canProg = canEdit || ME.role === 'site_engineer';
   const pid = +sessionStorage.schP || (projects.find(p => p.status === 'active') || projects[0] || {}).id || 0;
   const head = `<div class="bar"><h1>${tr('الجدول الزمني للمشروع', 'Project programme')}</h1><span class="sp"></span><select id="schp" style="width:auto;max-width:320px">${projects.map(p => `<option value="${p.id}" ${p.id === pid ? 'selected' : ''}>${esc((p.code ? p.code + ' — ' : '') + p.name)}</option>`).join('')}</select>${canEdit && pid ? `<button class="btn" id="schadd">+ ${tr('نشاط', 'Activity')}</button>` : ''}</div>`;
   if (!pid) { main(head + `<p class="muted">${tr('لا توجد مشاريع', 'No projects yet')}</p>`); return; }
