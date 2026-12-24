@@ -31,7 +31,14 @@ module.exports = ctx => {
   const allowed = (role, entity, write) => !!ENTITIES[entity] && (role === 'admin' || ENTITIES[entity][write ? 1 : 0].includes(role));
   ctx.docAllowed = allowed;                                                  // (the same rule for Microsoft 365 copies of attachments)
   // global search (modules/search.js): may this user see this document in the documents list?
-  ctx.docVisible = (me, r) => allowed(me.role, r.entity, false) && (!(r.entity === 'employee' && ctx.restricted && ctx.restricted.hide(me, r.entity_id)) || (!!r.doc_type && OA_SEES.includes(hrTarget(r.doc_type)[0])));
+  // a project-limited user (site roles, the project manager): the files of their own projects' records only; a supplier's / client's own
+  // papers (licence, TRN certificate) are not project money and stay visible
+  const inScope = (me, entity, id) => {
+    const sc = ctx.siteScope ? ctx.siteScope(me) : null; if (!sc || entity === 'party') return true;
+    if (entity === 'expense_claim') { const c = db.prepare('SELECT employee_id FROM expense_claims WHERE id=?').get(+id); return !!c && sc.emps.has(c.employee_id); }
+    const pid = ctx.recordProject ? ctx.recordProject(entity, id) : null; return pid != null && sc.projects.has(+pid);
+  };
+  ctx.docVisible = (me, r) => inScope(me, r.entity, r.entity_id) && allowed(me.role, r.entity, false) && (!(r.entity === 'employee' && ctx.restricted && ctx.restricted.hide(me, r.entity_id)) || (!!r.doc_type && OA_SEES.includes(hrTarget(r.doc_type)[0])));
   return {
     async handle(req, res, url, [a, b, c], me) {
       if (a !== 'documents') return false;
@@ -41,11 +48,12 @@ module.exports = ctx => {
         const entity = url.searchParams.get('entity'), eid = +url.searchParams.get('entity_id') || 0;
         if (entity) { if (!allowed(me.role, entity, false)) return send(res, 403, { error: 'your role does not allow this action' }), true; }
         const rows = db.prepare(`SELECT id,entity,entity_id,category,doc_type,name,mime,size,expiry_date,uploaded_by,created FROM documents ${entity ? 'WHERE entity=? AND entity_id=?' : ''} ORDER BY id DESC`).all(...(entity ? [entity, eid] : []));
-        return send(res, 200, rows.filter(r => allowed(me.role, r.entity, false) && seen(r))), true;
+        return send(res, 200, rows.filter(r => allowed(me.role, r.entity, false) && seen(r) && inScope(me, r.entity, r.entity_id))), true;
       }
       if (m === 'POST' && !b) {
         const body = await readBody(req, 12e6);
         if (!allowed(me.role, body.entity, true)) return send(res, 403, { error: 'your role does not allow this action' }), true;
+        if (!inScope(me, body.entity, body.entity_id)) return send(res, 403, { error: 'this project is not assigned to you' }), true;
         const f = ctx.parseDataUrl(body.data);
         if (!f || !MIMES.includes(f.mime)) bad('Unsupported file type (PDF, images, Word, Excel, text)');
         if (f.buf.length > MAX) bad('File is larger than 8 MB');
@@ -56,7 +64,7 @@ module.exports = ctx => {
         return send(res, 200, { id: Number(r.lastInsertRowid) }), true;
       }
       const d = db.prepare('SELECT * FROM documents WHERE id=?').get(+b);
-      if (!d || !seen(d)) return send(res, 404, { error: 'not found' }), true;
+      if (!d || !seen(d) || !inScope(me, d.entity, d.entity_id)) return send(res, 404, { error: 'not found' }), true;
       if (m === 'GET' && c === 'download') {
         if (!allowed(me.role, d.entity, false)) return send(res, 403, { error: 'your role does not allow this action' }), true;
         res.writeHead(200, { 'Content-Type': d.mime, 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(d.name)}`, 'Content-Security-Policy': "default-src 'none'; sandbox" });

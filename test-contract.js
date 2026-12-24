@@ -65,6 +65,7 @@ server.listen(0, async () => {
     // ---- only finance issues the advance invoice
     ok(await call('POST', 'users', { username: 'pm1', password: 'pass1234', role: 'manager' }));
     const p2 = ok(await call('POST', 'projects', { name: 'Villa', contract_value: 50000, advance_pct: 20 })).id;
+    for (const u of require('./server.js').ctx.db.prepare("SELECT id FROM users WHERE role='manager'").all()) for (const pp of require('./server.js').ctx.db.prepare('SELECT id FROM projects').all()) require('./server.js').ctx.db.prepare('INSERT OR IGNORE INTO user_projects VALUES(?,?)').run(u.id, pp.id);   // project managers work on the projects assigned to them
     cookie = ''; ok(await call('POST', 'login', { username: 'pm1', password: 'pass1234' }));
     assert.equal((await call('POST', `projects/${p2}/advance-invoice`, {})).s, 403);
     assert.equal(ok(await call('GET', `projects/${p2}/contract`)).advance.pct, 20);

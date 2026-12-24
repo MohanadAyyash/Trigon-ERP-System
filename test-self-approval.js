@@ -25,6 +25,7 @@ server.listen(0, async () => {
     const U = { boss: (await call('GET', 'users')).j.find(u => u.username === 'boss').id };
     for (const [u, role, e] of [['admin2', 'admin', 'Second Admin'], ['mgr', 'manager', 'Manager'], ['worker', 'viewer', 'Worker']]) { U[u] = ok(await call('POST', 'users', { username: u, password: 'secret12', role })).id; ok(await call('PUT', 'users/' + U[u], { employee_id: E[e] })); }
     ok(await call('PUT', 'users/' + U.boss, { employee_id: E.Boss }));
+    for (const u of require('./server.js').ctx.db.prepare("SELECT id FROM users WHERE role='manager'").all()) for (const pp of require('./server.js').ctx.db.prepare('SELECT id FROM projects').all()) require('./server.js').ctx.db.prepare('INSERT OR IGNORE INTO user_projects VALUES(?,?)').run(u.id, pp.id);   // project managers work on the projects assigned to them
     for (const u of ['admin2', 'mgr', 'worker']) await as(u, async () => ok(await call('POST', 'login', { username: u, password: 'secret12' })));
     jar.boss = ''; ok(await call('POST', 'login', { username: 'boss', password: 'secret12' }));   // the link to the employee is read at sign-in
 

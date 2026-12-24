@@ -42,6 +42,7 @@ server.listen(0, async () => {
     const E5 = ok(await call('POST', 'employees', { name: 'Accountant Five', join_date: '2026-01-01', basic: 7000, ...WPS })).id;
     for (const [u, role, e] of [['worker1', 'employee', E1], ['eng2', 'site_engineer', E2], ['mgr3', 'manager', E3], ['acc', 'accountant', E5], ['hr1', 'hr', null], ['view1', 'viewer', null], ['mgr9', 'manager', null]])
       ok(await call('POST', 'users', { username: u, password: 'pass1234', role, ...(e ? { employee_id: e } : {}) }), 'user ' + u);
+    for (const u of require('./server.js').ctx.db.prepare("SELECT id FROM users WHERE role='manager'").all()) for (const pp of require('./server.js').ctx.db.prepare('SELECT id FROM projects').all()) require('./server.js').ctx.db.prepare('INSERT OR IGNORE INTO user_projects VALUES(?,?)').run(u.id, pp.id);   // project managers work on the projects assigned to them
     for (const u of ['worker1', 'eng2', 'mgr3', 'acc', 'hr1', 'view1', 'mgr9']) { await login(u); }
     cookie = sessions.admin;
     // a staff account may be linked to its employee record (optional); one account per employee

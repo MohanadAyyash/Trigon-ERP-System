@@ -85,12 +85,12 @@ module.exports = ctx => {
     const rows = db.prepare('SELECT * FROM spend_approvals ORDER BY (status=\'pending\') DESC, id DESC LIMIT 300').all().map(r => {
       const po = r.kind === 'po' ? poById[r.ref_id] : null, bill = r.kind === 'payment' ? bills[r.ref_id] : null;
       return { ...r, label: po ? `${po.number} — ${po.supplier_name || ''}` : bill ? `${bill.party_name || 'Expense'} — ${bill.description || bill.reference || '#' + bill.id}` : `#${r.ref_id}`,
-        project_name: (po || bill || {}).project_name || '', doc_total: po ? po.total : bill ? bill.total : null, balance: bill ? bill.balance : null,
+        project_name: (po || bill || {}).project_name || '', project_id: (po || bill || {}).project_id ?? null, doc_total: po ? po.total : bill ? bill.total : null, balance: bill ? bill.balance : null,
         stale: !!po && r.status !== 'rejected' && Math.abs(po.total - r.amount) > 0.011,   // the order changed after the request
         own: !!r.requested_by_id && +r.requested_by_id === +me.id && !ctx.selfApprover(me) };   // own request: another administrator decides
     });
     // what still needs a request: purchase orders above the limit with no live request; open bills above the limit not fully approved
-    const need_po = lp ? pos.filter(p => p.status !== 'closed' && !p.bill_id && poState(p) === 'required').map(p => ({ id: p.id, number: p.number, supplier_name: p.supplier_name, project_name: p.project_name, total: p.total, status: p.status })) : [];
+    const need_po = lp ? pos.filter(p => p.status !== 'closed' && !p.bill_id && poState(p) === 'required').map(p => ({ id: p.id, number: p.number, supplier_name: p.supplier_name, project_id: p.project_id ?? null, project_name: p.project_name, total: p.total, status: p.status })) : [];
     const pendingPay = new Set(rows.filter(r => r.kind === 'payment' && r.status === 'pending').map(r => r.ref_id));
     const need_pay = ly ? e.bills.filter(b => b.balance > ly && !pendingPay.has(b.id) && round(approvedPay(b.id) - paidOut(b.id)) < ly).map(b => ({ id: b.id, label: `${b.party_name || 'Expense'} — ${b.description || b.reference || '#' + b.id}`, project_name: b.project_name || '', total: b.total, balance: b.balance, approved_left: Math.max(0, round(approvedPay(b.id) - paidOut(b.id))) })) : [];
     return { limits: { po: lp, payment: ly }, can_decide: me.role === 'admin', rows, need_po, need_pay, pending: rows.filter(r => r.status === 'pending').length };
@@ -103,13 +103,15 @@ module.exports = ctx => {
       if (a !== 'spend-approvals') return false;
       const m = req.method;
       const oa = me.role === 'office_admin';                                 // office administrator: purchase orders only, never supplier payments
-      if (m === 'GET') { const v = view(me); return send(res, 200, oa ? { ...v, need_pay: [], rows: v.rows.filter(r => r.kind === 'po'), pending: v.rows.filter(r => r.kind === 'po' && r.status === 'pending').length } : v), true; }
+      // project manager: purchase orders of their own projects only — supplier payments are the company's cash
+      const sc = ctx.siteScope ? ctx.siteScope(me) : null, mine = r => !sc || (r.project_id != null && sc.projects.has(+r.project_id));
+      if (m === 'GET') { const v = view(me), po = r => r.kind === 'po' && mine(r); return send(res, 200, oa || sc ? { ...v, need_pay: [], need_po: v.need_po.filter(mine), rows: v.rows.filter(po), pending: v.rows.filter(r => po(r) && r.status === 'pending').length } : v), true; }
       if (m === 'POST' && !b) {                                              // ask for approval
         const x = await readBody(req), kind = x.kind, id = +x.ref_id;
-        if (!['po', 'payment'].includes(kind) || (oa && kind !== 'po')) bad('Invalid request');
+        if (!['po', 'payment'].includes(kind) || ((oa || sc) && kind !== 'po')) bad('Invalid request');
         let amount, label;
         if (kind === 'po') {
-          const po = poRow(id); if (!po) bad('Purchase order not found'); if (poState(po) === 'none') bad('This purchase order does not need approval'); if (poState(po) === 'approved') bad('This purchase order is already approved');
+          const po = poRow(id); if (!po) bad('Purchase order not found'); if (!mine(po)) bad('Purchase order not found'); if (poState(po) === 'none') bad('This purchase order does not need approval'); if (poState(po) === 'approved') bad('This purchase order is already approved');
           amount = po.total; label = `PO ${po.number} — ${po.supplier_name || ''}`;
         } else {
           const bill = enrich().bills.find(r => r.id === id); if (!bill) bad('Bill not found');

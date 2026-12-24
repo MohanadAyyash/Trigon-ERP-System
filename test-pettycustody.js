@@ -39,6 +39,7 @@ server.listen(0, async () => {
     const E3 = ok(await call('POST', 'employees', { name: 'Manager Three', join_date: '2026-01-01', basic: 9000, ...WPS })).id;
     const E4 = ok(await call('POST', 'employees', { name: 'Accountant Four', join_date: '2026-01-01', basic: 7000, ...WPS })).id;
     for (const [u, role, e] of [['fore1', 'foreman', E1], ['mgr', 'manager', E3], ['acc', 'accountant', E4], ['view1', 'viewer', null]]) ok(await call('POST', 'users', { username: u, password: 'pass1234', role, ...(e ? { employee_id: e } : {}) }));
+    for (const u of require('./server.js').ctx.db.prepare("SELECT id FROM users WHERE role='manager'").all()) for (const pp of require('./server.js').ctx.db.prepare('SELECT id FROM projects').all()) require('./server.js').ctx.db.prepare('INSERT OR IGNORE INTO user_projects VALUES(?,?)').run(u.id, pp.id);   // project managers work on the projects assigned to them
     for (const u of ['fore1', 'mgr', 'acc', 'view1']) { cookie = ''; ok(await call('POST', 'login', { username: u, password: 'pass1234' })); sessions[u] = cookie; }
     cookie = sessions.admin;
     const fu = ok(await call('GET', 'users')).find(u => u.username === 'fore1'); ok(await call('PUT', `users/${fu.id}`, { projects: [prj] }));   // the foreman works on the project
@@ -123,7 +124,7 @@ server.listen(0, async () => {
     chk = ok(await call('GET', 'ops/checks')).results.find(r => r.id === 'employee_accounts'); assert.equal(chk.status, 'ok', chk.detail);
 
     // ---- roles
-    await as('mgr', async () => { ok(await call('GET', 'petty_custody')); ok(await call('GET', 'petty_requests')); assert.equal((await call('POST', 'petty_custody/return', { employee_id: E1, amount: 1 })).s, 403); });
+    await as('mgr', async () => { assert.equal((await call('GET', 'petty_custody')).s, 403, 'everyone\'s custody balances are the accounts\' list, not the project manager\'s'); ok(await call('GET', 'petty_requests')); assert.equal((await call('POST', 'petty_custody/return', { employee_id: E1, amount: 1 })).s, 403); });
     await as('view1', async () => { assert.equal((await call('GET', 'petty_custody')).s, 403); assert.equal((await call('GET', 'petty_requests')).s, 403); assert.equal((await call('GET', `doc/custody_receipt/${h1}`)).s, 403); });
     await as('fore1', async () => { assert.equal((await call('GET', 'petty_custody')).s, 403); assert.equal((await call('GET', `petty_custody/${E2}`)).s, 403); });
     // withdraw a pending request (own only)

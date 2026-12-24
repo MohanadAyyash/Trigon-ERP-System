@@ -38,6 +38,7 @@ server.listen(0, async () => {
 
     // ---- weekly updates with a snapshot; at-risk tells the admin
     assert.equal((await call('POST', `projects/${p}/updates`, { status: 'great', progress: 10 })).s, 400);
+    for (const u of require('./server.js').ctx.db.prepare("SELECT id FROM users WHERE role='manager'").all()) for (const pp of require('./server.js').ctx.db.prepare('SELECT id FROM projects').all()) require('./server.js').ctx.db.prepare('INSERT OR IGNORE INTO user_projects VALUES(?,?)').run(u.id, pp.id);   // project managers work on the projects assigned to them
     ok(await as('pm1', () => call('POST', `projects/${p}/updates`, { status: 'at_risk', progress: 25, summary: 'Asphalt plant delay', date: '2026-10-21' })));
     const ups = ok(await call('GET', `projects/${p}/updates`)); assert.equal(ups[0].status, 'at_risk'); assert.equal(ups[0].author, 'pm1'); assert.equal(ups[0].snapshot.actual, 150000);
     assert.ok(ok(await call('GET', 'notifications')).items.some(n => /at risk/.test(n.title) && /plant delay/.test(n.body)));

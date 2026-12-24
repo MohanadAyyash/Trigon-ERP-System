@@ -197,7 +197,7 @@ function enrich() {
     const inv = invoices.find(i => i.id === p.invoice_id), bill = bills.find(b => b.id === p.bill_id);
     return { ...p, ref_label: inv ? inv.number : bill ? (bill.description || ('#' + bill.id)) : '',
       party_name: inv ? inv.client_name : bill ? bill.party_name : '',
-      project_name: inv ? inv.project_name : bill ? bill.project_name : '' };
+      project_name: inv ? inv.project_name : bill ? bill.project_name : '', project_id: inv ? inv.project_id ?? null : bill ? bill.project_id ?? null : null };
   });
   return { parties, projects, invoices, bills, quotes, payments };
 }
@@ -375,14 +375,41 @@ const readBody = (req, max = 5e6) => req._body !== undefined ? Promise.resolve(r
 // ---- site roles (site engineer, foreman) work only on the projects assigned to them in Users ----
 db.exec('CREATE TABLE IF NOT EXISTS user_projects(user_id INTEGER, project_id INTEGER, PRIMARY KEY(user_id, project_id))');
 const SITE_ROLES = ['site_engineer', 'foreman'];
+// the project manager is an employee like the others: the money of the projects assigned to them in Users (contract, budget, invoices,
+// receipts, purchases, subcontracts of those projects) and nothing company-wide (cash, banks, cheques, cash flow, guarantees, ageing,
+// tenders, or any quotation / expense / payment that belongs to no project). `money` marks a project-limited role that sees amounts.
+const PROJECT_ROLES = [...SITE_ROLES, 'manager'];
 function siteScope(me) {
-  if (!SITE_ROLES.includes(me.role)) return null;
+  if (!PROJECT_ROLES.includes(me.role)) return null;
   const projects = new Set(db.prepare('SELECT project_id FROM user_projects WHERE user_id=?').all(me.id).map(r => r.project_id));
   const emps = new Set(projects.size ? db.prepare(`SELECT id FROM employees WHERE project_id IN (${[...projects].map(() => '?').join(',')})`).all(...projects).map(r => r.id) : []);
-  return { projects, emps, list: null };
+  return { projects, emps, list: null, money: me.role === 'manager', res: null };
+}
+// records that carry money: for a project-limited role they belong to one of its projects, or they are not theirs (no project = company-wide)
+const MONEY_ROWS = ['quotes', 'invoices', 'bills', 'payments', 'purchase_orders', 'subcontracts', 'sub_certs', 'fixed_assets', 'rfqs'];
+// the project of one record (null = none / unknown). Payments follow their invoice or bill; certificates and agreements their subcontract.
+function recordProject(kind, id) {
+  const q = sql => { const r = db.prepare(sql).get(+id); return r ? r.p ?? null : undefined; };   // undefined = no such record
+  switch (kind) {
+    case 'payments': return q('SELECT COALESCE(i.project_id, b.project_id) p FROM payments x LEFT JOIN invoices i ON i.id=x.invoice_id LEFT JOIN bills b ON b.id=x.bill_id WHERE x.id=?');
+    case 'sub_certs': return q('SELECT s.project_id p FROM sub_certs c LEFT JOIN subcontracts s ON s.id=c.subcontract_id WHERE c.id=?');
+    case 'sc-agreement': case 'subcontract': case 'subcontracts': return q('SELECT project_id p FROM subcontracts WHERE id=?');
+    case 'pay_apps': return q('SELECT project_id p FROM pay_apps WHERE id=?');
+    case 'client_pc': case 'client_pcs': return q('SELECT project_id p FROM client_pcs WHERE id=?');
+    case 'bill': return q('SELECT project_id p FROM bills WHERE id=?');
+    case 'invoice': return q('SELECT project_id p FROM invoices WHERE id=?');
+    case 'purchase_order': return q('SELECT project_id p FROM purchase_orders WHERE id=?');
+    case 'project': return q('SELECT id p FROM projects WHERE id=?');
+    default: return TABLES[kind]?.cols.includes('project_id') ? q(`SELECT project_id p FROM ${kind} WHERE id=?`) : undefined;
+  }
 }
 // list responses: drop rows of other projects (and of crews on other projects)
 function scopeFilter(sc, body) {
+  if (sc.money && MONEY_ROWS.includes(sc.res)) {                       // money records: only those of the user's own projects
+    const own = x => !!x && typeof x === 'object' && !Array.isArray(x) && x.project_id != null && sc.projects.has(+x.project_id);
+    if (Array.isArray(body)) return body.filter(own);
+    if (body && typeof body === 'object' && 'id' in body) return own(body) ? body : null;
+  }
   const keep = x => {
     if (!x || typeof x !== 'object' || Array.isArray(x)) return true;
     if (sc.list === 'projects') return sc.projects.has(x.id);
@@ -404,11 +431,27 @@ const DOC_PROJECT = {
 };
 async function scopeCheck(sc, req, method, url, a, b) {
   const p = x => x == null || x === '' || sc.projects.has(+x), e = x => x == null || x === '' || sc.emps.has(+x);
+  const own = x => x != null && x !== '' && sc.projects.has(+x);          // strict: a record with no project is company-wide
   if (a === 'export') return false;                         // exports are company-wide lists (all projects, money): none for a project-limited user
   if (a === 'doc') {
     const id = url.pathname.split('/')[4], sql = DOC_PROJECT[b];
     if (!sql || !/^\d+$/.test(id || '')) return false;
-    const row = db.prepare(sql).get(+id); if (row && !p(row.project_id)) return false;   // a missing record stays "not found"
+    const row = db.prepare(sql).get(+id); if (row && !(sc.money ? own : p)(row.project_id)) return false;   // a missing record stays "not found"
+  }
+  if (sc.money) {                                           // the project manager: money records of their own projects only
+    const parts = url.pathname.split('/').filter(Boolean).slice(1), c = parts[2];
+    const kind = MONEY_ROWS.includes(a) || a === 'sc-agreement' ? a : a === 'claims' && b === 'apps' ? 'pay_apps' : a === 'claims' && b === 'pcs' ? 'client_pcs' : null;
+    const id = a === 'claims' ? c : b;
+    if (kind && id && /^\d+$/.test(id)) { const pid = recordProject(kind, id); if (pid !== undefined && !own(pid)) return false; }
+    if (kind && ['POST', 'PUT'].includes(method)) {
+      const x = req._body = await readBody(req);
+      if ('project_id' in x && !own(x.project_id)) return false;
+      if (x.subcontract_id && !own(recordProject('subcontracts', x.subcontract_id))) return false;
+      if (method === 'POST' && !b && a !== 'sub_certs' && !own(x.project_id)) return false;   // a new money record must name one of their projects
+      if (method === 'POST' && !b && a === 'sub_certs' && !x.subcontract_id) return false;
+    }
+    if (a === 'project-summary' && b === 'manday' && !own(url.searchParams.get('project_id'))) return false;   // man-days of one own project, not the company's
+    sc.res = a;
   }
   if (a === 'projects' && b && !sc.projects.has(+b)) return false;
   if (!p(url.searchParams.get('project_id'))) return false;
@@ -420,7 +463,7 @@ async function scopeCheck(sc, req, method, url, a, b) {
     if (!p(x.project_id) || !e(x.employee_id) || (x.entity === 'project' && !p(x.entity_id))) return false;
     if (Array.isArray(x.employee_ids) && !x.employee_ids.every(e)) return false;
   }
-  if (a === 'projects' && !b) sc.list = 'projects';
+  if ((a === 'projects' || a === 'project-summary') && !b) sc.list = 'projects';   // project lists: one row per project (its id)
   return true;
 }
 
@@ -480,6 +523,7 @@ const mailCfgFor = () => {
 };
 const ctx = { numberEmployees, createSession, internalSecret: crypto.randomBytes(24).toString('hex'), tx, postOnce, brandRef, vatReport: (...a) => vatReport(...a), db, send, bad, audit, readBody, getSettings, enrich, today, round, C, nextNumber, parseItems, TABLES, ROLES, can, DATA_DIR, inCash, countable, sessionUser, projectRows, payrollRows, applyPayroll, mailCfg: mailCfgFor, sendMail, validEmail, docHtml, toText, hooks: {} };
 ctx.siteScope = me => siteScope(me);
+ctx.recordProject = recordProject;
 ctx.restricted = require('./lib/restricted')(ctx);                      // whose personal money the office administrator never sees
 // Nobody approves a request of their own (expense claims, petty cash requests, leave, employee requests, spend approvals) — except the ONE
 // person named on the server: SELF_APPROVER_USERNAME in .env (e.g. the owner). A server setting, not an app setting, so no other
@@ -554,7 +598,8 @@ async function api(req, res, url) {
   if (!me) return send(res, 401, { error: 'unauthorized' });
   if (!can(me.role, method, a, b, c, parts[3])) return send(res, 403, { error: 'your role does not allow this action' });
   const scope = siteScope(me);
-  if (scope && a !== 'me') { if (!await scopeCheck(scope, req, method, url, a, b)) return send(res, 403, { error: 'this project is not assigned to you' }); res._scope = scope; }   // own records (me/…) are limited to the user's own employee, not to the assigned projects
+  // approvals: the requests assigned to this user as line manager by the approval flow (the module checks each one), wherever the employee works
+  if (scope && a !== 'me' && !(scope.money && a === 'approvals')) { if (!await scopeCheck(scope, req, method, url, a, b)) return send(res, 403, { error: 'this project is not assigned to you' }); res._scope = scope; }   // own records (me/…) are limited to the user's own employee, not to the assigned projects
   if (ctx.periodGuard) await ctx.periodGuard(req, method, url, parts);          // closed accounting period
   if (ctx.spendGuard) await ctx.spendGuard(req, method, url, parts, me);        // purchase orders / payments above the approval limit
 

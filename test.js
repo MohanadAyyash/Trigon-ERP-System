@@ -133,6 +133,7 @@ server.listen(0, async () => {
     const mk = async (u, role) => (await call('POST', 'users', { username: u, password: 'pass123', role })).s;
     assert.equal(await mk('acc1', 'accountant'), 200); assert.equal(await mk('pm1', 'manager'), 200); assert.equal(await mk('view1', 'viewer'), 200);
     assert.equal(await mk('acc1', 'viewer'), 400); assert.equal(await mk('bad1', 'root'), 400);
+    { const pm = (await call('GET', 'users')).j.find(u => u.username === 'pm1'); assert.equal((await call('PUT', 'users/' + pm.id, { projects: [pid] })).s, 200); }   // a project manager works on the projects assigned to them
     const adminCookie = cookie;
     const as = async (u, fn) => { cookie = ''; await call('POST', 'login', { username: u, password: 'pass123' }); const r = await fn(); return r; };
     assert.equal((await as('view1', () => call('GET', 'projects'))).s, 200);
