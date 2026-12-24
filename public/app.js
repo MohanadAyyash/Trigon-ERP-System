@@ -13,6 +13,7 @@ const today = () => { const d = new Date(); return new Date(d.getTime() - d.getT
 const cur = () => S.currency || 'AED';
 
 async function api(method, url, body) {
+  if (method === 'GET' && typeof divQ === 'function') url = divQ(url);                   // filters.js: the division chosen at the top of the page
   const r = await fetch('/api/' + url, { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
   const j = await r.json().catch(() => ({}));
   if (r.status === 401 && url !== 'login') { boot(); throw new Error('unauthorized'); }
@@ -22,6 +23,7 @@ async function api(method, url, body) {
     throw new Error(tr('لم تُسجَّل مرة ثانية', 'Not recorded twice'));
   }
   if (!r.ok) throw Object.assign(new Error(j.error || r.statusText), { data: j });
+  if (r.headers.get('X-Division-Applied')) DIV_HIT = true;
   return j;
 }
 // line icons in the brand colour (currentColor) instead of emoji
@@ -263,13 +265,14 @@ const GUIDE = { divisions: 49, hired: 43, cheques: 35, cashflow: 36, guarantees:
 const guideUrl = p => `guide/index.html?lang=${lang}${GUIDE[p] ? '#s' + GUIDE[p] : ''}`;
 const PAGES = {};
 const render = async () => {
-  const [p, id] = route.split('/'); $('#main').innerHTML = '';
+  const [p, id] = route.split('/'); $('#main').innerHTML = ''; DIV_HIT = false;
   try {
     await (PAGES[p] || PAGES[landing()])(id);
     applyFocus();                                                         // a record chosen in the search box
     if (ME.role !== 'employee' && $('#main').children.length) { let bar = $('#main .bar'); if (!bar) { const h = $('#main h1'); bar = document.createElement('div'); bar.className = 'bar'; if (h) { h.replaceWith(bar); bar.append(h); bar.insertAdjacentHTML('beforeend', '<span class="sp"></span>'); } else $('#main').prepend(bar); } bar.insertAdjacentHTML('beforeend', `<button class="btn sec sm noprint" id="prt">${ico('print')} ${tr('طباعة بالترويسة', 'Print on letterhead')}</button>`); $('#prt').onclick = printReport; }
     const h1 = $('#main .bar > h1'), sec = NAVT.find(x => x.key !== null && x.key === navGroupOf(NAVT, p));   // section name above the page title
     if (h1 && sec) { const t = document.createElement('div'); t.className = 'ttl'; h1.replaceWith(t); t.innerHTML = `<div class="crumb">${esc(tr(sec.ar, sec.en))}</div>`; t.append(h1); }
+    if (typeof divisionBar === 'function') { await divisionBar(); tableFilters(); }    // filters.js
     if (GUIDE[p] && $('#main .bar') && !$('#hlp')) $('#main .bar').insertAdjacentHTML('beforeend', `<a class="btn sec sm noprint" id="hlp" target="_blank" rel="noopener" href="${guideUrl(p)}" title="${tr('شرح هذه الصفحة في دليل الاستخدام', 'How to use this page (user guide)')}">${ico('help')} ${tr('مساعدة', 'Help')}</a>`);
   }
   catch (e) {
@@ -285,7 +288,7 @@ new MutationObserver(() => { const m = document.getElementById('main'); if (m) m
 const main = html => { $('#main').innerHTML = html; };
 
 // ---- printing any page on the company letterhead ------------------------------------
-const xl = (name, qs = '') => ['site_engineer', 'foreman', 'manager', 'division_manager'].includes(ME.role) ? '' : `<a class="btn sec sm noprint" href="/api/export/${name}${qs}" target="_blank">Excel</a>`;   // project-limited roles get no exports (server)
+const xl = (name, qs = '') => ['site_engineer', 'foreman', 'manager', 'division_manager'].includes(ME.role) || (typeof divActive === 'function' && divActive()) ? '' : `<a class="btn sec sm noprint" href="/api/export/${name}${qs}" target="_blank">Excel</a>`;   // project-limited roles get no exports (server)
 // iPhone / iPad: the home-screen app cannot print (window.print does nothing there) and Safari blocks a delayed print,
 // so the page is turned into a PDF on the server and opened in the phone's PDF viewer (share → print, save, send)
 const iosDevice = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -876,7 +879,7 @@ PAGES.employees = async () => {
 PAGES.payroll = async () => {
   const month = sessionStorage.pm || new Date().toISOString().slice(0, 7);
   const [rows, issues] = await Promise.all([api('GET', `payroll?month=${month}`), api('GET', `payroll/check?month=${month}`).catch(() => [])]);
-  const final = rows.length && rows.every(r => r.status === 'final'), paid = final && rows.every(r => r.paid_date), oa = ME.role === 'office_admin', ro = ME.role === 'division_manager';   // division manager: reads their staff's lines only. office administrator: prepares, the administrator finalizes and pays
+  const final = rows.length && rows.every(r => r.status === 'final'), paid = final && rows.every(r => r.paid_date), oa = ME.role === 'office_admin', divv = divActive(), ro = ME.role === 'division_manager' || divv;   // divv: one division chosen at the top: lines of that division only, no action on the month   // division manager: reads their staff's lines only. office administrator: prepares, the administrator finalizes and pays
   const num = (r, k) => final || ro ? money(r[k]) : `<input type="number" step="any" style="width:80px" data-id="${r.id}" data-k="${k}" value="${r[k]}">`;
   main(`<div class="bar"><h1>${tr('الرواتب ونظام حماية الأجور (WPS)', 'Payroll & WPS')}</h1><span class="sp"></span>${xl('payroll', '?month=' + month)}<input type="month" id="m" value="${month}" style="width:auto">
     ${final || ro ? '' : `<button class="btn sec" id="gen">${tr('إنشاء كشف الشهر', 'Generate month')}</button>${rows.some(r => r.status !== 'final') ? `<button class="btn sec" id="refr" title="${tr('إعادة قراءة الحضور والإضافي والإجازات والسلف في المسودة (المكافآت والخصومات اليدوية تبقى)', 'Re-read attendance, overtime, leave and advances into the draft (bonus and manual deductions are kept)')}">${tr('تحديث من الحضور', 'Refresh from attendance')}</button>` : ''}`}</div>
@@ -885,6 +888,7 @@ PAGES.payroll = async () => {
     <div class="tw"><table><thead><tr><th>${tr('الموظف', 'Employee')}</th><th class="n">${tr('أيام العمل', 'Days')}</th><th class="n">${tr('أيام إجازة', 'Leave days')}</th><th class="n">${tr('ساعات إضافية عادية', 'OT hrs (+25%)')}</th><th class="n">${tr('ساعات ليلية/راحة', 'OT hrs (+50%)')}</th><th class="n">${tr('مكافآت', 'Bonus')}</th><th class="n">${tr('خصومات', 'Deductions')}</th><th class="n">${tr('الثابت', 'Fixed')}</th><th class="n">${tr('الصافي', 'Net')}</th></tr></thead><tbody>
     ${rows.map(r => `<tr><td>${empNo(r.employee_no)}${esc(r.name)}</td><td class="n">${num(r, 'days_worked')}</td><td class="n">${num(r, 'leave_days')}</td><td class="n">${num(r, 'ot_normal_hours')}</td><td class="n">${num(r, 'ot_special_hours')}</td><td class="n">${num(r, 'bonus')}</td><td class="n">${num(r, 'deductions')}</td><td class="n">${money(r.fixed)}</td><td class="n"><b>${money(r.net)}</b></td></tr>`).join('') || `<tr><td colspan="9" class="muted">${tr('لا يوجد كشف لهذا الشهر — اضغط "إنشاء كشف الشهر"', 'No payroll for this month — click "Generate month"')}</td></tr>`}
     </tbody>${rows.length ? `<tfoot><tr><td colspan="8"><b>${tr('الإجمالي', 'Total')}</b></td><td class="n"><b>${money(rows.reduce((s, r) => s + r.net, 0))}</b></td></tr></tfoot>` : ''}</table></div>
+    ${divv ? `<p class="muted">${tr('معروض كشف القسم المختار فقط. إنشاء الكشف واعتماده ودفعه وملف البنك من عرض «الكل».', 'Only the chosen division\'s lines are shown. Generating, finalizing and paying the payroll and the bank file are done from the «All» view.')}</p>` : ''}
     ${oa ? `<p class="muted">${tr('يُجهَّز الكشف هنا؛ الاعتماد والدفع وملف البنك عند مدير النظام. الإجمالي يشمل الأسطر المعروضة فقط.', 'You prepare the run; finalizing, paying and the bank file are for the administrator. The total covers the lines shown only.')}</p>` : ''}
     <div class="bar" style="margin-top:14px">${rows.length && !final && !oa && !ro ? `<button class="btn" id="fin">${tr('اعتماد الكشف', 'Finalize payroll')}</button> <button class="btn sec" id="delpay">${tr('حذف الكشف', 'Delete payroll')}</button>` : ''}
     ${final && !oa && !ro ? `<a class="btn" href="/api/payroll/sif?month=${month}" style="text-decoration:none">${tr('تحميل ملف SIF للبنك', 'Download WPS SIF file')}</a>` : ''}

@@ -2289,3 +2289,21 @@ The administrator adds, renames or deactivates a division on the same page. A di
 
 After the update: set the division of each existing project (project page → **Edit**) and of the office staff.
 
+
+### 49.1 Choosing a division at the top of the page
+Every page has a **Division** choice at the top: **All** or one division. It is shown to the admin, the accountant, the viewer and the other roles that see every division, and it stays saved on the same device until you change it.
+
+| | |
+|---|---|
+| **Lists that follow it** | Projects, quotations, sales invoices, site diary, programme, RFQs, purchase orders, subcontracts, expenses & purchases, payments, spend approvals, hired labour, equipment log, employees, expense claims, attendance, leave, employee requests, payroll, tasks. A green **Showing: division … only** appears next to the choice |
+| **Pages that stay company-wide** | Dashboard, division performance, financial statements, general ledger, VAT, cash flow, ageing, banks, clients & suppliers. An orange **This page is company-wide** appears next to the choice |
+
+A row with no division (a company overhead, or a project whose division is not set) appears under **All** only. The **Excel** button is hidden while a division is chosen, because the export covers the whole company. In **Payroll**, with a division chosen, that division's lines are shown read only; generating, finalizing and paying the payroll and the bank file are done from **All**.
+
+### 49.2 Filters on lists
+Every table with three rows or more has a filter bar above it:
+- **Filter…**: searches the text in every column of the row.
+- A choice for each column with few values, such as project, status and category.
+- **From / To** on the first date column.
+
+Next to the filters you see how many rows are shown out of the total, and the **total** under the table is recalculated for the rows shown. **Clear filters** brings back the whole table. Filters are kept while you move between pages, until you close the window.
