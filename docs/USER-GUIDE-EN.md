@@ -529,7 +529,7 @@ Menu: **Projects**.
 ### 7.1 Add a project
 Either convert a quotation (6.3) or a tender (5.2), or:
 1. Press **+ Add**.
-2. **Code** (e.g. P-2026-01), **Project name** (required), **Client**, **Location**.
+2. **Code** (e.g. P-2026-01), **Project name** (required), **Client**, **Location**. **Division** (Buildings or Roads; see 49).
 3. **Emirate (for VAT return)** — needed for box 1 of the VAT return.
 4. **Contract value (ex VAT)**.
 5. **Retention % (on invoices)** — e.g. 10.
@@ -2262,3 +2262,19 @@ In **My memory**, you can say “remember that …” or “تذكّر أن …�
 - **Disconnect** from the Claude connector card in Settings (an administrator sees every connection). Disabling a user or removing them from the list stops it at once.
 
 If Copilot is missing from the menu, it is disabled or your user/role is not on the administrator's allowlist. Do not send sensitive information in a question. The feature must not be enabled with a production provider until Trigon approves the Azure region, residency, provider data-handling terms, and rollout allowlists. See [COPILOT.md](COPILOT.md).
+
+## 49. Divisions (Buildings and Roads)
+Menu: **Division performance** (administrator, accountant, viewer).
+
+One company: the same licence, TRN, bank and books. The **division** separates operations and figures only; it changes no accounting entry.
+
+1. **Project:** choose the **Division** in the project form. Everything of the project follows its division: invoices, expenses, purchase orders, the salaries charged to it and end of service.
+2. **Employee:** the **Division** field is for staff not on a project (office, workshop). A project worker counts in their project's division.
+3. **Expense with no project:** choose the **Division** when it belongs to one division (the roads yard, a buildings pickup). No project and no division = a **company overhead**.
+
+**Division performance** shows for each division: projects, contract value, invoiced, project cost (the same figures as the Projects page), its expenses with no project, salaries of its staff not charged to a project, **profit and margin to date**, receivable and payable. The **No division** line holds company overheads and projects with no division set, then the **Company total**.
+
+The administrator adds, renames or deactivates a division on the same page. A division in use is not deleted.
+
+After the update: set the division of each existing project (project page → **Edit**) and of the office staff.
+
