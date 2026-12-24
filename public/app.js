@@ -564,11 +564,11 @@ const readItems = m => [...m.querySelectorAll('#items tr')].map(r => ({ descript
 async function docModal(kind, row, preset = {}) {
   const isQ = kind === 'quotes', e = itemsEditor(row?.items || (!row && Array.isArray(preset.items) ? preset.items : []), isQ);   // a draft's lines (assistant)
   const parties = await api('GET', 'parties'), projects = isQ ? [] : await api('GET', 'projects');
-  const r = row || { date: today(), vat_pct: S.vat_registered === '0' ? 0 : S.vat_pct || 5, retention_pct: 0, validity_days: 30, status: 'draft', terms: S.terms, ...(isQ ? { contract_role: 'main' } : {}), ...preset };
+  const r = row || { date: today(), vat_pct: S.vat_registered === '0' ? 0 : S.vat_pct || 5, retention_pct: 0, validity_days: 30, status: 'draft', terms: S.terms, ...(isQ ? { contract_role: 'main', division_id: typeof divSel === 'function' ? divSel() : '' } : {}), ...preset };   // a new quote: the division chosen at the top
   const head = isQ ? [
     { k: 'number', ar: 'رقم العرض', en: 'Quote no.', def: '' }, { k: 'date', ar: 'التاريخ', en: 'Date', type: 'date' },
     { k: 'client_id', ar: 'العميل', en: 'Client', type: 'select', options: refOpts(parties.filter(p => p.type === 'client'), p => p.name) },
-    { k: 'project_name', ar: 'اسم المشروع', en: 'Project name' }, { k: 'validity_days', ar: 'صلاحية العرض (يوم)', en: 'Validity (days)', type: 'number' },
+    { k: 'project_name', ar: 'اسم المشروع', en: 'Project name' }, { k: 'division_id', ar: 'القسم', en: 'Division', type: 'select', options: await divisionOpts() }, { k: 'validity_days', ar: 'صلاحية العرض (يوم)', en: 'Validity (days)', type: 'number' },
     { k: 'status', ar: 'الحالة', en: 'Status', type: 'select', options: ['draft', 'sent', 'accepted', 'rejected'].map(k => [k, tr(...STATUS[k])]) }, { k: 'vat_pct', ar: 'نسبة الضريبة %', en: 'VAT %', type: 'number' },
     { k: 'contract_role', ar: 'دورنا في العقد (يحدد شكل الطباعة)', en: 'Contract role (sets the print layout)', type: 'select', req: 1, options: Object.entries(CROLE).map(([k, v]) => [k, tr(...v)]) },
     { k: 'attention', ar: 'عناية (اسم الشخص)', en: 'Attention (person)' }, { k: 'location', ar: 'موقع المشروع', en: 'Project location' }, { k: 'plot_no', ar: 'رقم القطعة', en: 'Plot no.' }, { k: 'noc_ref', ar: 'مرجع شهادة عدم الممانعة (NOC)', en: 'NOC reference' },

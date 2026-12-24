@@ -435,14 +435,14 @@ function recordProject(kind, id) {
 }
 // the division of an expense with no project (bills, and payments of such a bill); null = none
 function recordDivision(kind, id) {
-  const sql = { bills: 'SELECT division_id d FROM bills WHERE id=? AND project_id IS NULL', payments: 'SELECT b.division_id d FROM payments x JOIN bills b ON b.id=x.bill_id WHERE x.id=? AND b.project_id IS NULL' }[kind];
+  const sql = { quotes: 'SELECT division_id d FROM quotes WHERE id=? AND project_id IS NULL', bills: 'SELECT division_id d FROM bills WHERE id=? AND project_id IS NULL', payments: 'SELECT b.division_id d FROM payments x JOIN bills b ON b.id=x.bill_id WHERE x.id=? AND b.project_id IS NULL' }[kind];
   return sql ? (db.prepare(sql).get(+id) || {}).d ?? null : null;
 }
 // list responses: drop rows of other projects (and of crews on other projects)
 function scopeFilter(sc, body) {
   if (sc.money && MONEY_ROWS.includes(sc.res)) {                       // money records: only those of the user's own projects
     const own = x => !!x && typeof x === 'object' && !Array.isArray(x) && (x.project_id != null ? sc.projects.has(+x.project_id)
-      : sc.division != null && ['bills', 'payments'].includes(sc.res) && x.division_id === sc.division);   // a division's own expenses (no project) and their payments
+      : sc.division != null && ['bills', 'payments', 'quotes'].includes(sc.res) && x.division_id === sc.division);   // a division's own expenses (no project) and their payments; its quotes not yet a project
     if (Array.isArray(body)) return body.filter(own);
     if (body && typeof body === 'object' && 'id' in body) return own(body) ? body : null;
   }
@@ -973,8 +973,8 @@ async function api(req, res, url) {
     if (!q) return send(res, 404, { error: 'not found' });
     if (q.project_id) return send(res, 400, { error: 'already converted' });
     const code = nextNumber('projects', 'PRJ', 'code');
-    const r = db.prepare('INSERT INTO projects(code,name,client_id,contract_value,start_date,status,contract_role) VALUES(?,?,?,?,?,?,?)')
-      .run(code, q.project_name || q.number, q.client_id, q.subtotal, today(), 'active', q.contract_role === 'sub' ? 'sub' : 'main');
+    const r = db.prepare('INSERT INTO projects(code,name,client_id,contract_value,start_date,status,contract_role,division_id) VALUES(?,?,?,?,?,?,?,?)')
+      .run(code, q.project_name || q.number, q.client_id, q.subtotal, today(), 'active', q.contract_role === 'sub' ? 'sub' : 'main', q.division_id || null);   // the project keeps the quote's division
     const ins = db.prepare('INSERT INTO boq_items(project_id,section,description,unit,qty,rate) VALUES(?,?,?,?,?,?)');
     for (const i of q.items) ins.run(r.lastInsertRowid, i.provisional ? 'Provisional items' : String(i.section || ''), i.description, i.unit || '', +i.qty || 0, +i.rate || 0);
     db.prepare("UPDATE quotes SET status='accepted', project_id=? WHERE id=?").run(r.lastInsertRowid, q.id);

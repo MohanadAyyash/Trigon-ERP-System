@@ -43,6 +43,8 @@ server.listen(0, async () => {
     const payOB = ok(await call('POST', 'payments', { kind: 'out', date: '2026-10-03', amount: 600, method: 'bank', bill_id: oB })).id;
     const payOR = ok(await call('POST', 'payments', { kind: 'out', date: '2026-10-03', amount: 13579, method: 'bank', bill_id: oR })).id;
     ok(await call('POST', 'payroll/generate', { month: '2026-10' }));
+    const qtB = ok(await call('POST', 'quotes', { client_id: client, date: '2026-10-04', project_name: 'Villa offer', division_id: BLD, items: items(500) })).id;
+    const qtR = ok(await call('POST', 'quotes', { client_id: client, date: '2026-10-04', project_name: 'ROADSONLY offer', division_id: RD, items: items(98765) })).id;
     const clB = ok(await call('POST', 'expense_claims', { employee_id: EBO, date: '2026-10-06', description: 'Villa taxi', amount: 40, paid_from: 'own' })).id;
     const clR = ok(await call('POST', 'expense_claims', { employee_id: ER, date: '2026-10-06', description: 'Road taxi', amount: 40, paid_from: 'own' })).id;
 
@@ -63,6 +65,8 @@ server.listen(0, async () => {
         clean(await call('GET', u), u);
       assert.deepEqual(ok(await call('GET', 'projects')).map(p => p.id), [pB], 'every project of the division');
       assert.deepEqual(ok(await call('GET', 'invoices')).map(i => i.id), [invB]);
+      assert.deepEqual(ok(await call('GET', 'quotes')).map(q => q.id), [qtB], 'their division\'s quotes, before they are projects');
+      ok(await call('GET', `quotes/${qtB}`)); { const r = await call('GET', `quotes/${qtR}`); assert.ok(r.s >= 400 || r.j === null, 'not another division\'s quote'); clean(r, 'quote of roads'); }
       assert.deepEqual(ok(await call('GET', 'bills')).map(b => b.id).sort(), [bB, oB].sort(), 'the division\'s project bills and its own expenses');
       assert.deepEqual(ok(await call('GET', 'payments')).map(p => p.id), [payOB], 'payments of the division\'s own expenses');
       assert.deepEqual(ok(await call('GET', 'employees')).map(e => e.id).sort(), [EM, EB, EBO].sort(), 'the projects\' crews and the division\'s office staff');

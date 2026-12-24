@@ -16,7 +16,7 @@ module.exports = ctx => {
   const exists = id => !!db.prepare('SELECT 1 FROM divisions WHERE id=?').get(+id);
   // the generic create / edit of projects, employees and bills accept division_id: empty = none, otherwise a known division
   addCol('users', 'division_id', 'INTEGER');                              // the division a division manager runs (Settings → Users)
-  for (const t of ['projects', 'employees', 'bills']) {
+  for (const t of ['projects', 'employees', 'bills', 'quotes']) {          // quotes: chosen when the offer is made, before it becomes a project
     addCol(t, 'division_id', 'INTEGER');
     const T = TABLES[t], prev = T.check;
     T.cols.push('division_id'); T.num = [...(T.num || []), 'division_id'];
