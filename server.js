@@ -197,7 +197,7 @@ function enrich() {
     const inv = invoices.find(i => i.id === p.invoice_id), bill = bills.find(b => b.id === p.bill_id);
     return { ...p, ref_label: inv ? inv.number : bill ? (bill.description || ('#' + bill.id)) : '',
       party_name: inv ? inv.client_name : bill ? bill.party_name : '',
-      project_name: inv ? inv.project_name : bill ? bill.project_name : '', project_id: inv ? inv.project_id ?? null : bill ? bill.project_id ?? null : null };
+      project_name: inv ? inv.project_name : bill ? bill.project_name : '', project_id: inv ? inv.project_id ?? null : bill ? bill.project_id ?? null : null, division_id: bill ? bill.division_id ?? null : null };
   });
   return { parties, projects, invoices, bills, quotes, payments };
 }
@@ -378,9 +378,18 @@ const SITE_ROLES = ['site_engineer', 'foreman'];
 // the project manager is an employee like the others: the money of the projects assigned to them in Users (contract, budget, invoices,
 // receipts, purchases, subcontracts of those projects) and nothing company-wide (cash, banks, cheques, cash flow, guarantees, ageing,
 // tenders, or any quotation / expense / payment that belongs to no project). `money` marks a project-limited role that sees amounts.
-const PROJECT_ROLES = [...SITE_ROLES, 'manager'];
+// The division manager: every project of their division (Settings → Users → Division), its staff (the projects' crews and the
+// division's office staff) with their pay, and the division's own expenses — nothing of another division or company-wide.
+const PROJECT_ROLES = [...SITE_ROLES, 'manager', 'division_manager'];
 function siteScope(me) {
   if (!PROJECT_ROLES.includes(me.role)) return null;
+  if (me.role === 'division_manager') {
+    const d = (db.prepare('SELECT division_id d FROM users WHERE id=?').get(me.id) || {}).d || null;   // no division set: nothing (fail closed)
+    const projects = new Set(d ? db.prepare('SELECT id FROM projects WHERE division_id=?').all(d).map(r => r.id) : []);
+    const inP = projects.size ? ` OR project_id IN (${[...projects].map(() => '?').join(',')})` : '';
+    const emps = new Set(d ? db.prepare(`SELECT id FROM employees WHERE (division_id=? AND project_id IS NULL)${inP}`).all(d, ...projects).map(r => r.id) : []);
+    return { projects, emps, list: null, money: true, res: null, division: d };
+  }
   const projects = new Set(db.prepare('SELECT project_id FROM user_projects WHERE user_id=?').all(me.id).map(r => r.project_id));
   const emps = new Set(projects.size ? db.prepare(`SELECT id FROM employees WHERE project_id IN (${[...projects].map(() => '?').join(',')})`).all(...projects).map(r => r.id) : []);
   return { projects, emps, list: null, money: me.role === 'manager', res: null };
@@ -403,16 +412,23 @@ function recordProject(kind, id) {
     default: return TABLES[kind]?.cols.includes('project_id') ? q(`SELECT project_id p FROM ${kind} WHERE id=?`) : undefined;
   }
 }
+// the division of an expense with no project (bills, and payments of such a bill); null = none
+function recordDivision(kind, id) {
+  const sql = { bills: 'SELECT division_id d FROM bills WHERE id=? AND project_id IS NULL', payments: 'SELECT b.division_id d FROM payments x JOIN bills b ON b.id=x.bill_id WHERE x.id=? AND b.project_id IS NULL' }[kind];
+  return sql ? (db.prepare(sql).get(+id) || {}).d ?? null : null;
+}
 // list responses: drop rows of other projects (and of crews on other projects)
 function scopeFilter(sc, body) {
   if (sc.money && MONEY_ROWS.includes(sc.res)) {                       // money records: only those of the user's own projects
-    const own = x => !!x && typeof x === 'object' && !Array.isArray(x) && x.project_id != null && sc.projects.has(+x.project_id);
+    const own = x => !!x && typeof x === 'object' && !Array.isArray(x) && (x.project_id != null ? sc.projects.has(+x.project_id)
+      : sc.division != null && ['bills', 'payments'].includes(sc.res) && x.division_id === sc.division);   // a division's own expenses (no project) and their payments
     if (Array.isArray(body)) return body.filter(own);
     if (body && typeof body === 'object' && 'id' in body) return own(body) ? body : null;
   }
   const keep = x => {
     if (!x || typeof x !== 'object' || Array.isArray(x)) return true;
     if (sc.list === 'projects') return sc.projects.has(x.id);
+    if (sc.list === 'employees') return sc.emps.has(x.id);
     if ('employee_id' in x && x.employee_id != null) return sc.emps.has(x.employee_id);
     if ('project_id' in x && x.project_id != null) return sc.projects.has(x.project_id);
     if (x.entity === 'project' && x.entity_id) return sc.projects.has(x.entity_id);
@@ -442,7 +458,7 @@ async function scopeCheck(sc, req, method, url, a, b) {
     const parts = url.pathname.split('/').filter(Boolean).slice(1), c = parts[2];
     const kind = MONEY_ROWS.includes(a) || a === 'sc-agreement' ? a : a === 'claims' && b === 'apps' ? 'pay_apps' : a === 'claims' && b === 'pcs' ? 'client_pcs' : null;
     const id = a === 'claims' ? c : b;
-    if (kind && id && /^\d+$/.test(id)) { const pid = recordProject(kind, id); if (pid !== undefined && !own(pid)) return false; }
+    if (kind && id && /^\d+$/.test(id)) { const pid = recordProject(kind, id); if (pid !== undefined && !own(pid) && !(pid === null && sc.division && recordDivision(kind, id) === sc.division)) return false; }
     if (kind && ['POST', 'PUT'].includes(method)) {
       const x = req._body = await readBody(req);
       if ('project_id' in x && !own(x.project_id)) return false;
@@ -454,6 +470,12 @@ async function scopeCheck(sc, req, method, url, a, b) {
     sc.res = a;
   }
   if (a === 'projects' && b && !sc.projects.has(+b)) return false;
+  if (a === 'employees' && b && /^\d+$/.test(b) && !sc.emps.has(+b)) return false;          // one employee: of their own staff only
+  if (sc.division && a === 'projects' && ['POST', 'PUT'].includes(method)) {             // the division manager's projects stay in their division
+    const x = req._body = await readBody(req);
+    if (method === 'POST' && !b && !x.division_id) x.division_id = sc.division;
+    if ('division_id' in x && +x.division_id !== sc.division) return false;
+  }
   if (!p(url.searchParams.get('project_id'))) return false;
   if (url.searchParams.get('entity') === 'project' && !p(url.searchParams.get('entity_id'))) return false;
   if (b && /^\d+$/.test(b) && TABLES[a]?.cols.includes('project_id')) { const row = db.prepare(`SELECT project_id FROM ${a} WHERE id=?`).get(+b); if (row && !p(row.project_id)) return false; }
@@ -464,6 +486,7 @@ async function scopeCheck(sc, req, method, url, a, b) {
     if (Array.isArray(x.employee_ids) && !x.employee_ids.every(e)) return false;
   }
   if ((a === 'projects' || a === 'project-summary') && !b) sc.list = 'projects';   // project lists: one row per project (its id)
+  if (a === 'employees' && !b) sc.list = 'employees';                                // employee lists: their own staff only
   return true;
 }
 
@@ -483,7 +506,7 @@ function clean(table, body) {
 
 const { ROLES } = ACLX, can = ACLX.can;
 const { money } = require('./lib/render');
-const SETTING_KEYS = ['print_arabic','staff_approval_accountant_limit','sc_template','sc_signatory','legal_name','sub_cert_signatories','po_notes','po_conditions','mail_method','graph_tenant','graph_client','address_ar','license_authority','doc_prefix','company_name_ar','website','po_box','footer_text','legal_form','smtp_host','smtp_port','smtp_user','smtp_from','smtp_secure','company_name','trn','address','phone','email','vat_pct','terms','bank_details','currency','vat_registered','ct_trn','license_no','license_expiry','mohre_id','employer_routing','employer_bank','employer_iban','hr_work_hours','hr_break_min','hr_rest_day','hr_geofence','hr_ramadan_from','hr_ramadan_to','hr_midday_from','hr_midday_to','hr_midday_start','hr_midday_end','hr_sif_days','kpi_manday_target','backup_copy_dir','ap_terms_days','po_approval_limit','pay_approval_limit','vat_quarter_start'];
+const SETTING_KEYS = ['print_arabic','staff_approval_accountant_limit','staff_approval_division_limit','sc_template','sc_signatory','legal_name','sub_cert_signatories','po_notes','po_conditions','mail_method','graph_tenant','graph_client','address_ar','license_authority','doc_prefix','company_name_ar','website','po_box','footer_text','legal_form','smtp_host','smtp_port','smtp_user','smtp_from','smtp_secure','company_name','trn','address','phone','email','vat_pct','terms','bank_details','currency','vat_registered','ct_trn','license_no','license_expiry','mohre_id','employer_routing','employer_bank','employer_iban','hr_work_hours','hr_break_min','hr_rest_day','hr_geofence','hr_ramadan_from','hr_ramadan_to','hr_midday_from','hr_midday_to','hr_midday_start','hr_midday_end','hr_sif_days','kpi_manday_target','backup_copy_dir','ap_terms_days','po_approval_limit','pay_approval_limit','vat_quarter_start'];
 function audit(req, action, tbl, rec, detail = '') {
   // a change made through the Claude connector (MCP) is marked in its detail: the request carries this process's own secret
   const viaClaude = req && req.headers && ctx.internalSecret && req.headers['x-trigon-via'] === ctx.internalSecret;
@@ -632,7 +655,7 @@ async function api(req, res, url) {
   if (a === 'users') {
     const admins = () => db.prepare("SELECT COUNT(*) n FROM users WHERE role='admin'").get().n;
     const hrOnly = me.role === 'hr';
-    if (method === 'GET') return send(res, 200, db.prepare(`SELECT u.id,u.username,u.role,u.employee_id,COALESCE(u.totp_on,0) two_step,EXISTS(SELECT 1 FROM m365_connections c WHERE c.user_id=u.id) m365_linked,e.name employee_name FROM users u LEFT JOIN employees e ON e.id=u.employee_id ${hrOnly ? "WHERE u.role='employee'" : ''} ORDER BY u.id`).all()
+    if (method === 'GET') return send(res, 200, db.prepare(`SELECT u.id,u.username,u.role,u.employee_id,COALESCE(u.totp_on,0) two_step,u.division_id,EXISTS(SELECT 1 FROM m365_connections c WHERE c.user_id=u.id) m365_linked,e.name employee_name FROM users u LEFT JOIN employees e ON e.id=u.employee_id ${hrOnly ? "WHERE u.role='employee'" : ''} ORDER BY u.id`).all()
       .map(u => ({ ...u, projects: db.prepare('SELECT project_id FROM user_projects WHERE user_id=?').all(u.id).map(r => r.project_id) })));
     const body = ['POST', 'PUT'].includes(method) ? await readBody(req) : {};
     if (method === 'POST') {
@@ -676,7 +699,12 @@ async function api(req, res, url) {
         db.prepare('DELETE FROM user_projects WHERE user_id=?').run(u.id);
         for (const pid of body.projects) if (db.prepare('SELECT 1 FROM projects WHERE id=?').get(+pid)) db.prepare('INSERT OR IGNORE INTO user_projects VALUES(?,?)').run(u.id, +pid);
       }
-      audit(req, 'update', 'users', u.id, `${u.username}${body.role ? ' role=' + body.role : ''}${'employee_id' in body ? ' employee=' + (+body.employee_id || 'none') : ''}${body.password ? ' password reset' : ''}${Array.isArray(body.projects) ? ' projects=' + body.projects.join(',') : ''}`);
+      if ('division_id' in body && !hrOnly) {                                 // the division a division manager runs
+        const did = +body.division_id || null;
+        if (did && !db.prepare('SELECT 1 FROM divisions WHERE id=?').get(did)) bad('Unknown division');
+        db.prepare('UPDATE users SET division_id=? WHERE id=?').run(did, u.id);
+      }
+      audit(req, 'update', 'users', u.id, `${u.username}${body.role ? ' role=' + body.role : ''}${'employee_id' in body ? ' employee=' + (+body.employee_id || 'none') : ''}${body.password ? ' password reset' : ''}${Array.isArray(body.projects) ? ' projects=' + body.projects.join(',') : ''}${'division_id' in body ? ' division=' + (+body.division_id || 'none') : ''}`);
       return send(res, 200, { ok: 1 });
     }
     if (method === 'DELETE') {

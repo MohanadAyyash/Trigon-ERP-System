@@ -37,7 +37,7 @@ module.exports = ctx => {
   const now = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 6e4).toISOString().replace('T', ' ').slice(0, 16); };
   const notify = (to, msg) => ctx.notify ? ctx.notify(to, msg).catch(() => {}) : null;
   const staff = me => me.role !== 'employee';
-  const manager = me => ['admin', 'manager'].includes(me.role);
+  const manager = me => ['admin', 'manager', 'division_manager'].includes(me.role);
   const project = id => db.prepare('SELECT * FROM projects WHERE id=?').get(id);
 
   ctx.projectBudget = pid => budget(pid);
@@ -108,7 +108,7 @@ module.exports = ctx => {
         const pid = +b; if (!project(pid)) return send(res, 404, { error: 'not found' }), true;
         if (c === 'budget' && m === 'GET') return send(res, 200, budget(pid)), true;
         if (c === 'budget' && m === 'PUT') {
-          if (!['admin', 'accountant', 'manager'].includes(me.role)) return send(res, 403, { error: 'forbidden' }), true;
+          if (!['admin', 'accountant', 'manager', 'division_manager'].includes(me.role)) return send(res, 403, { error: 'forbidden' }), true;
           const x = await readBody(req), lines = x.lines || {};
           for (const [cat, amt] of Object.entries(lines)) { if (!CATS.includes(cat)) bad('Unknown category ' + cat); if (!(+amt >= 0)) bad('Budget amounts must be 0 or more'); }
           for (const [cat, amt] of Object.entries(lines)) db.prepare('INSERT INTO project_budgets(project_id,category,amount) VALUES(?,?,?) ON CONFLICT(project_id,category) DO UPDATE SET amount=excluded.amount').run(pid, cat, round(+amt));
@@ -117,7 +117,7 @@ module.exports = ctx => {
         }
         if (c === 'updates' && m === 'GET') return send(res, 200, db.prepare('SELECT * FROM project_updates WHERE project_id=? ORDER BY date DESC, id DESC').all(pid).map(u => ({ ...u, snapshot: JSON.parse(u.snapshot || '{}') }))), true;
         if (c === 'updates' && m === 'POST') {
-          if (!['admin', 'accountant', 'manager'].includes(me.role)) return send(res, 403, { error: 'forbidden' }), true;
+          if (!['admin', 'accountant', 'manager', 'division_manager'].includes(me.role)) return send(res, 403, { error: 'forbidden' }), true;
           const x = await readBody(req);
           if (!STATUS.includes(x.status)) bad('Choose the status'); if (!(+x.progress >= 0 && +x.progress <= 100)) bad('Progress must be 0–100');
           const bg = budget(pid), snap = { budget: bg.totals.budget, actual: bg.totals.actual, committed: bg.totals.committed, cost_at_completion: bg.forecast.cost_at_completion, margin: bg.forecast.margin, invoiced: bg.invoiced, boq_progress: bg.progress };

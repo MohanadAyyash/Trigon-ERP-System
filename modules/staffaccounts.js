@@ -38,17 +38,25 @@ module.exports = ctx => {
 
   // ---------------- approval rule ----------------
   const accLimit = () => { const v = +getSettings().staff_approval_accountant_limit; return v > 0 ? round(v) : 0; };
+  // the division manager approves their own staff up to their limit (Settings; empty or 0 = not yet set: the administrator approves)
+  const divLimit = () => { const v = +getSettings().staff_approval_division_limit; return v > 0 ? round(v) : 0; };
   // why `me` may not approve an amount for an employee (null = may approve)
   // dayTotal: everything of this employee of the same day (claims of the same date, requests made the same day) — the accountant's
   // limit applies to that total, so an amount cannot be split to stay under it
   function approvalBlock(me, amount, employeeId, requestedById, dayTotal) {
     if (me.employee_id && +me.employee_id === +employeeId && !ctx.selfApprover(me)) return 'Nobody can approve a request of their own';   // except the one person named on the server
     if (me.role === 'admin') return null;
-    if (!['manager', 'accountant'].includes(me.role)) return 'Your role cannot approve';
+    if (!['manager', 'division_manager', 'accountant'].includes(me.role)) return 'Your role cannot approve';
     if (!me.employee_id) return 'Link your account to your employee record (Settings → Users → Employee) before approving — so a request of your own can never be approved by you';
-    if (me.role === 'manager') {                                            // the project manager: the crews of their own projects only
+    if (['manager', 'division_manager'].includes(me.role)) {                // the project / division manager: their own staff only
       const sc = ctx.siteScope ? ctx.siteScope(me) : null;
-      return sc && !sc.emps.has(+employeeId) ? 'This employee does not work on a project assigned to you — the administrator or the accountant approves it' : null;
+      if (sc && !sc.emps.has(+employeeId)) return 'This employee does not work on a project assigned to you — the administrator or the accountant approves it';
+      if (me.role === 'division_manager') {                                 // within the division manager's limit (same-day total, like the accountant)
+        const l = divLimit(), seen = round(Math.max(amount, +dayTotal || 0));
+        if (!l) return 'The division manager\'s approval limit is not set (Settings) — the administrator approves it';
+        if (seen > l + 0.005) return `Above the division manager's approval limit (${money(l)}) — the administrator approves it`;
+      }
+      return null;
     }
     if (requestedById && +requestedById === +me.id) return 'The accountant cannot approve a claim he entered — the manager or the administrator approves it';
     const l = accLimit(), seen = round(Math.max(amount, +dayTotal || 0));
@@ -57,10 +65,11 @@ module.exports = ctx => {
     return null;
   }
   // who is told about a request to approve: the administrators, the accountants within their limit, and the project managers of the employee's project
-  const approverIds = (amount, employeeId) => db.prepare("SELECT id, role FROM users WHERE COALESCE(disabled,0)=0 AND role IN ('admin','manager','accountant')").all()
+  const approverIds = (amount, employeeId) => db.prepare("SELECT id, role FROM users WHERE COALESCE(disabled,0)=0 AND role IN ('admin','manager','division_manager','accountant')").all()
     .filter(u => u.role !== 'accountant' || (accLimit() && amount <= accLimit() + 0.005))
-    .filter(u => u.role !== 'manager' || !ctx.siteScope || (s => !s || s.emps.has(+employeeId))(ctx.siteScope(u))).map(u => u.id);
-  ctx.staffApproval = { block: approvalBlock, accountantLimit: accLimit, approverIds };
+    .filter(u => u.role !== 'division_manager' || (divLimit() && amount <= divLimit() + 0.005))
+    .filter(u => !['manager', 'division_manager'].includes(u.role) || !ctx.siteScope || (s => !s || s.emps.has(+employeeId))(ctx.siteScope(u))).map(u => u.id);
+  ctx.staffApproval = { block: approvalBlock, accountantLimit: accLimit, divisionLimit: divLimit, approverIds };
   const ping = (ids, title, body, url) => { if (ctx.notify && ids.length) ctx.notify(ids, { title, body, url }).catch(() => {}); };
 
   // ---------------- claims ----------------
@@ -291,7 +300,7 @@ module.exports = ctx => {
         const R = ctx.restricted, OA = R && R.applies(me), seen = c => !OA || c.paid_from === 'custody' || !R.hide(me, c.employee_id);
         if (m === 'GET' && !b) {
           const st = q('status'), rows = listClaims(st ? 'WHERE status=?' : '', st ? [st] : []).filter(seen);
-          return send(res, 200, { rows: rows.map(r => { const why = r.status === 'pending' ? approvalBlock(me, r.total, r.employee_id, r.requested_by_id, claimDayTotal(r)) : null; return { ...r, can_decide: r.status === 'pending' && !why, block: why }; }), accountant_limit: accLimit() }), true;
+          return send(res, 200, { rows: rows.map(r => { const why = r.status === 'pending' ? approvalBlock(me, r.total, r.employee_id, r.requested_by_id, claimDayTotal(r)) : null; return { ...r, can_decide: r.status === 'pending' && !why, block: why }; }), accountant_limit: accLimit(), division_limit: divLimit() }), true;
         }
         if (m === 'POST' && !b) { const x = await readBody(req);
           if (OA && (x.paid_from !== 'custody' || !R.custodians(me).has(+x.employee_id))) refuse('You can enter expenses paid from petty cash — yours or the administrator\'s — for approval');

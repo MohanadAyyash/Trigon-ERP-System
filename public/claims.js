@@ -1,6 +1,6 @@
 // Main-contractor work on the project page: payment applications (proforma) → payment certificates (PC) received → tax invoice equal to the PC.
 Object.assign(STATUS, { submitted: ['مُقدَّم', 'Submitted'], certified: ['معتمد بـ PC', 'Certified'], invoiced: ['مُفوتَر', 'Invoiced'], recorded: ['مسجّل', 'Recorded'] });
-const CLAIM_EDIT = () => ['admin', 'accountant', 'manager', 'qs'].includes(ME.role), CLAIM_INV = () => ['admin', 'accountant'].includes(ME.role);
+const CLAIM_EDIT = () => ['admin', 'accountant', 'manager', 'division_manager', 'qs'].includes(ME.role), CLAIM_INV = () => ['admin', 'accountant'].includes(ME.role);
 const CHECK_TXT = {
   prev_payments: ['الدفعات السابقة لا تساوي صافي الشهادات السابقة', 'Previous payments differ from the net of the earlier certificates'],
   prev_work: ['قيمة الأعمال السابقة لا تساوي الشهادة السابقة', 'Previous work done differs from the last PC'],

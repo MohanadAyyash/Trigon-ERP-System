@@ -4,7 +4,7 @@ Object.assign(STATUS, {
 });
 // write buttons per page follow the server rules (lib/acl.js): procurement buys, the storekeeper runs the store, QS values subcontracts
 const OPS_WRITE = { rfqs: ['procurement', 'site_engineer'], purchase_orders: ['procurement'], subcontracts: ['qs'], stock: ['procurement', 'storekeeper'] };
-const canOps = res => ['admin', 'accountant', 'manager', ...((res && OPS_WRITE[res]) || [])].includes(ME.role);
+const canOps = res => ['admin', 'accountant', 'manager', 'division_manager', ...((res && OPS_WRITE[res]) || [])].includes(ME.role);
 const canFin = () => ['admin', 'accountant'].includes(ME.role);
 const fileToData = f => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(f); });
 const size = n => (n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB');
