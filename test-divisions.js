@@ -85,6 +85,18 @@ server.listen(0, async () => {
       const r2 = await fetch(base + D('divisions/report', BLD), { headers: { cookie } }); assert.equal(r2.headers.get('x-division-applied'), null, 'and when it was not'); }
     await as('pmgr', async () => assert.equal(ok(await call('GET', D('bills', RD))).length, 0, 'a project-limited user keeps their own scope'));
 
+    // ---- a quote carries its division from the start; the project made from it keeps it ----
+    const qt = (x) => call('POST', 'quotes', { client_id: client, date: '2026-10-03', items: [{ description: 'Works', qty: 1, rate: 1000 }], ...x });
+    assert.equal((await qt({ division_id: 999 })).s, 400, 'unknown division on a quote');
+    const qB = ok(await qt({ project_name: 'Villa 2', division_id: BLD })).id, qR = ok(await qt({ project_name: 'Road 2', division_id: RD })).id, qN = ok(await qt({ project_name: 'Any' })).id;
+    assert.equal(ok(await call('GET', `quotes/${qB}`)).division_id, BLD);
+    assert.deepEqual(ok(await call('GET', D('quotes', BLD))).map(q => q.id), [qB], 'a quote shows under its division before it is a project');
+    assert.deepEqual(ok(await call('GET', D('quotes', RD))).map(q => q.id), [qR]);
+    assert.equal(ok(await call('GET', 'quotes')).length >= 3, true, 'All: every quote'); void qN;
+    const npj = ok(await call('POST', `quotes/${qB}/convert`)).project_id;
+    assert.equal(ok(await call('GET', `projects/${npj}`)).division_id, BLD, 'the project keeps the quote\'s division');
+    assert.deepEqual(ok(await call('GET', D('quotes', BLD))).map(q => q.id), [qB], 'still under its division once converted');
+
     // ---- in the browser: the choice at the top, and the filters on a list (skipped where no Chromium is installed, e.g. CI) ----
     let browser = null; try { browser = await require(process.env.PLAYWRIGHT_PATH || 'playwright').chromium.launch({ executablePath: process.env.CHROME_PATH || undefined }); } catch { browser = null; }
     if (browser) {

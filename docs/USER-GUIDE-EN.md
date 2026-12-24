@@ -2287,7 +2287,9 @@ One company: the same licence, TRN, bank and books. The **division** separates o
 
 The administrator adds, renames or deactivates a division on the same page. A division in use is not deleted.
 
-After the update: set the division of each existing project (project page → **Edit**) and of the office staff.
+A **quotation** has a **Division** field too: choose it when you make the offer, and the quote shows under its division in the division choice at the top of the page even before it becomes a project. A new quote takes the division chosen at the top of the page, and the project made from it keeps the quote's division.
+
+After the update: set the division of each existing project (project page → **Edit**), of the office staff and of the open quotations.
 
 
 ### 49.1 Choosing a division at the top of the page
