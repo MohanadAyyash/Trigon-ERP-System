@@ -52,7 +52,7 @@ server.listen(0, async () => {
     const sup = (await call('POST', 'parties', { type: 'supplier', name: 'Supplier S' })).j.id;
     const q = (await call('POST', 'quotes', { client_id: client, project_name: 'Villa', items: [{ description: 'Works', qty: 10, rate: 1000 }] })).j.id;
     const qq = (await call('GET', 'quotes/' + q)).j;
-    assert.match(qq.number, /^TC\d\d\/(0[1-9]|1[0-2])-CLIENT$/); assert.equal(qq.subtotal, 10000); assert.equal(qq.vat, 500); assert.equal(qq.total, 10500);
+    assert.match(qq.number, /^TC\d\d\/(0[1-9]|1[0-2])-CA$/); assert.equal(qq.subtotal, 10000); assert.equal(qq.vat, 500); assert.equal(qq.total, 10500);
     const pid = (await call('POST', `quotes/${q}/convert`)).j.project_id;
     assert.equal((await call('POST', `quotes/${q}/convert`)).s, 400);
     const inv = (await call('POST', 'invoices', { project_id: pid, retention_pct: 10, due_date: '2020-01-01', items: [{ description: 'Phase 1', qty: 1, rate: 4000 }] })).j.id;

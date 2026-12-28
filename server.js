@@ -115,11 +115,16 @@ function brandRef(table, col, entity) {
   const code = nameCode(entity);
   return `${head}${String(max + 1).padStart(2, '0')}${code ? '-' + code : ''}`;
 }
+// short code of a client for quotations: the first letters of the first three words of its name (titles, articles and the legal form left out); a one-word name is used whole
+const clientCode = name => {
+  const w = String(name || '').replace(/\bl\.?\s?l\.?\s?c\b\.?/ig, ' ').split(/[^A-Za-z0-9]+/).filter(x => x && !/^(mr|mrs|ms|dr|eng|the|al|co|ltd|est)$/i.test(x));
+  return (w.length > 1 ? w.slice(0, 3).map(x => x[0]).join('') : (w[0] || '').slice(0, 8)).toUpperCase().replace(/\d+$/, '');   // never ends with a digit: that is the sequence
+};
 // Quotations: TC26/12-CLIENT  (company prefix + 2-digit year / month of the quotation - client code); a further offer to the same client in
 // the same month adds 2, 3 … (TC26/12-CLIENT2); a revision adds -R, -R2 … (quoteRevision). The code is the client's own, else from its name.
 function quoteRef(clientId, date) {
   const p = db.prepare('SELECT name, code FROM parties WHERE id=?').get(+clientId || 0), d = /^\d{4}-(0[1-9]|1[0-2])-\d\d/.test(date || '') ? date : today();
-  const head = `${docPrefix()}${d.slice(2, 4)}/${d.slice(5, 7)}-${p?.code || nameCode(p?.name).replace(/\d+$/, '') || 'QT'}`;   // never ends with a digit: that is the sequence
+  const head = `${docPrefix()}${d.slice(2, 4)}/${d.slice(5, 7)}-${p?.code || clientCode(p?.name) || 'QT'}`;
   const max = db.prepare('SELECT number v FROM quotes WHERE substr(number,1,?)=?').all(head.length, head).reduce((m, r) => { const x = /^(\d*)(-R\d*)?$/.exec(r.v.slice(head.length)); return x ? Math.max(m, +x[1] || 1) : m; }, 0);
   return max ? head + (max + 1) : head;
 }

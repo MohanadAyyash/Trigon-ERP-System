@@ -14,16 +14,19 @@ server.listen(0, async () => {
     ok(await call('POST', 'setup', { username: 'admin', password: 'secret12', company: 'Test Co' }));
 
     // ---- the month of the quotation, not a running number; the client's own sequence
-    const a = await party({ name: 'Alpha Contracting LLC' }), b = await party({ name: 'Beta Hotel Supplies', code: ' bhs ' });
-    assert.equal((await quote(a, '2026-12-28')).number, 'TC26/12-ALPHA', 'no code: the first word of the name');
+    const a = await party({ name: 'Alpha Omega Contracting L.L.C' }), b = await party({ name: 'Beta Hotel Supplies', code: ' bhs ' });
+    assert.equal((await quote(a, '2026-12-28')).number, 'TC26/12-AOC', 'no code: the first letters of the first three words of the name');
     assert.equal((await quote(b, '2026-12-28')).number, 'TC26/12-BHS', 'the client code; another client starts its own');
-    assert.equal((await quote(a, '2026-12-29')).number, 'TC26/12-ALPHA2');
-    assert.equal((await quote(a, '2026-12-30')).number, 'TC26/12-ALPHA3');
-    assert.equal((await quote(a, '2027-01-02')).number, 'TC27/01-ALPHA', 'year and month come from the date of the quotation');
+    assert.equal((await quote(a, '2026-12-29')).number, 'TC26/12-AOC2');
+    assert.equal((await quote(a, '2026-12-30')).number, 'TC26/12-AOC3');
+    assert.equal((await quote(a, '2027-01-02')).number, 'TC27/01-AOC', 'year and month come from the date of the quotation');
     assert.match((await quote(b)).number, /^TC\d\d\/(0[1-9]|1[0-2])-BHS2?$/, 'no date: today');
     assert.equal((await quote(a, '2026-12-28', { number: 'MY-1' })).number, 'MY-1', 'a number typed by the user is kept');
     assert.equal((await quote(null, '2026-12-28')).number, 'TC26/12-QT', 'no client');
     assert.equal((await quote(await party({ name: 'شركة تجريبية' }), '2026-12-28')).number, 'TC26/12-QT2', 'no Latin letters in the name and no code');
+
+    for (const [name, code] of [['Mr. Test Person Third Fourth', 'TPT'], ['The Epsilon Zeta', 'EZ'], ['Al Eta Theta LLC', 'ET'], ['Iota-Kappa', 'IK'], ['Lambda L.L.C', 'LAMBDA'], ['Omicron Pi Trading LLC', 'OPT'], ['Rho Sigma Contracting L.L.C.', 'RSC'], ['Mu Trading', 'MT'], ['شركة Nu Xi', 'NX']])
+      assert.equal((await quote(await party({ name }), '2026-08-01')).number, 'TC26/08-' + code, name);
 
     // ---- older numbers and revisions typed by hand count for the same client only
     const g = await party({ name: 'Gamma', code: 'GAM' });

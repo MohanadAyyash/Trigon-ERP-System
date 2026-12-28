@@ -442,7 +442,7 @@ Menu: **Quotations**.
 
 ### 6.1 Create a quotation
 1. Press **+ New**.
-2. **Quote no.** — leave empty to get the automatic number: prefix and year / **month of the quotation** - client code, e.g. `TC26/12-CLIENT`. A second offer to the same client in the same month becomes `TC26/12-CLIENT2`, then `3`… The client code comes from the client's record (section 4); without one, the first word of the name is used.
+2. **Quote no.** — leave empty to get the automatic number: prefix and year / **month of the quotation** - client code, e.g. `TC26/12-CLIENT`. A second offer to the same client in the same month becomes `TC26/12-CLIENT2`, then `3`… The client code comes from the client's record (section 4); without one, the first letters of the first three words of the name are used, without LLC (Alpha Omega Contracting LLC → `AOC`; a one-word name is used whole).
 3. **Date**, **Client**, **Project name**, **Validity (days)** (default 30), **Status** (Draft), **VAT %**.
 4. Lines: for each line fill **Description**, **Unit**, **Qty**, **Rate** and choose VAT (**Standard 5%**, **Zero-rated** or **Exempt**). Press **+ Line** for more lines and **×** to delete a line. The subtotal, VAT and total update as you type.
 5. **Notes** and **Terms** (pre-filled from Settings).
