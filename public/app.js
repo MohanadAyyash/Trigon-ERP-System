@@ -418,7 +418,7 @@ const projTable = rows => `<div class="tw"><table><thead><tr><th>${tr('المش�
 
 const partyFields = async () => [
   { k: 'type', ar: 'النوع', en: 'Type', type: 'select', options: Object.entries(PTYPE).map(([k, v]) => [k, tr(...v)]) },
-  { k: 'name', ar: 'الاسم', en: 'Name', req: 1 }, { k: 'trn', ar: 'الرقم الضريبي (TRN)', en: 'Tax registration no. (TRN)' },
+  { k: 'name', ar: 'الاسم', en: 'Name', req: 1 }, { k: 'code', ar: 'اختصار العميل بالإنجليزي في رقم عرض السعر (مثل ABC)', en: 'Client code in the quotation number (e.g. ABC)' }, { k: 'trn', ar: 'الرقم الضريبي (TRN)', en: 'Tax registration no. (TRN)' },
   { k: 'phone', ar: 'الهاتف', en: 'Phone' }, { k: 'email', ar: 'البريد', en: 'Email', type: 'email' }, { k: 'address', ar: 'العنوان (مطلوب في الفاتورة الضريبية)', en: 'Address (required on tax invoices)' },
   { k: 'bank_name', ar: 'اسم البنك', en: 'Bank name' }, { k: 'iban', ar: 'رقم الآيبان IBAN', en: 'IBAN' },
   { k: 'notes', ar: 'ملاحظات', en: 'Notes', type: 'textarea', full: 1 }];
@@ -594,7 +594,7 @@ async function docModal(kind, row, preset = {}) {
     ${row && !dead ? `<button class="btn sec" id="print">${tr('طباعة', 'Print')}</button><button class="btn sec" id="pdf">PDF</button>` : ''}${row && !dead && row.ipc ? `<button class="btn sec" id="ipc">${tr('شهادة الدفع (المستخلص)', 'Payment certificate')}</button><button class="btn sec" id="ipcpdf">${tr('المستخلص PDF', 'Certificate PDF')}</button>` : ''}
     ${row && !dead ? `<button class="btn sec" id="mail">${tr('إرسال بالإيميل', 'Email')}</button>` : ''}${row && !isQ && !isCN && !dead && row.balance > 0 && row.status === 'overdue' ? `<button class="btn sec" id="remind">${tr('تذكير بالسداد', 'Payment reminder')}</button>` : ''}
     ${row && !isQ && !isCN && !dead ? `<button class="btn sec" id="pay">${tr('تسجيل دفعة', 'Record payment')}</button><button class="btn sec" id="cn">${tr('إصدار إشعار دائن', 'Issue credit note')}</button>` : ''}
-    ${row && isQ && !row.project_id ? `<button class="btn sec" id="conv">${tr('تحويل إلى مشروع', 'Convert to project')}</button>` : ''}${row && isQ && !row.accepted_at && !row.rejected_at && !window.STANDALONE ? `<button class="btn sec" id="share">${ico('link')} ${tr('رابط القبول للعميل', 'Client acceptance link')}</button>` : ''}
+    ${row && isQ && !row.project_id ? `<button class="btn sec" id="conv">${tr('تحويل إلى مشروع', 'Convert to project')}</button><button class="btn sec" id="revise">${tr('نسخة معدّلة (‎-R)', 'Revise (-R)')}</button>` : ''}${row && isQ && !row.accepted_at && !row.rejected_at && !window.STANDALONE ? `<button class="btn sec" id="share">${ico('link')} ${tr('رابط القبول للعميل', 'Client acceptance link')}</button>` : ''}
     <button class="btn sec" id="cancel">${tr('إغلاق', 'Close')}</button><span class="sp"></span>${row && isQ ? `<button class="btn bad" id="del">${tr('حذف', 'Delete')}</button>` : ''}${row && !isQ && !dead && ME.role === 'admin' ? `<button class="btn bad" id="void">${tr('إلغاء الفاتورة', 'Void')}</button>` : ''}</div>`, true);
   if (dead) m.querySelectorAll('input,select,textarea').forEach(x => x.disabled = true);
   bindDoc(m, e.row, 1, !isQ);
@@ -653,6 +653,7 @@ async function docModal(kind, row, preset = {}) {
       const r2 = await api('POST', `invoices/${row.id}/credit-note`, { reason }); closeModal(); docModal('invoices', await api('GET', 'invoices/' + r2.id));
     });
     if ($('#pay', m)) $('#pay', m).onclick = () => paymentModal({ kind: 'in', invoice_id: row.id, amount: row.balance });
+    if ($('#revise', m)) $('#revise', m).onclick = guard(async () => { const v = await api('POST', `quotes/${row.id}/revise`); closeModal(); render(); toast(`${tr('أُنشئت مسودة', 'Draft created')}: ${v.number}`); });
     if ($('#conv', m)) $('#conv', m).onclick = guard(async () => { const r2 = await api('POST', `quotes/${row.id}/convert`); closeModal(); go('projects/' + r2.project_id); });
     if ($('#share', m)) $('#share', m).onclick = guard(async () => {
       const s = await api('POST', `quotes/${row.id}/share`, {}), link = location.origin + s.path;

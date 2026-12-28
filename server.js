@@ -40,7 +40,7 @@ CREATE TABLE IF NOT EXISTS site_reports(id INTEGER PRIMARY KEY, project_id INTEG
 CREATE TABLE IF NOT EXISTS audit_log(id INTEGER PRIMARY KEY, ts TEXT, user TEXT, action TEXT, tbl TEXT, rec INTEGER, detail TEXT);
 `);
 const addCol = (t, c, d) => { if (!db.prepare(`PRAGMA table_info(${t})`).all().some(x => x.name === c)) db.exec(`ALTER TABLE ${t} ADD COLUMN ${c} ${d}`); };
-[['quotes','attention','TEXT'],['quotes','location','TEXT'],['quotes','plot_no','TEXT'],['quotes','noc_ref','TEXT'],['quotes','scope','TEXT'],['quotes','contract_basis','TEXT'],['quotes','payment_terms','TEXT'],['quotes','contract_role',"TEXT DEFAULT 'main'"],['quotes','materials','TEXT'],['quotes','cover_title','TEXT'],['quotes','cover_subtitle','TEXT'],['projects','contract_role','TEXT'],['users','totp_secret','TEXT'],['sessions','method','TEXT'],['users','totp_on','INTEGER DEFAULT 0'],['users','totp_last','INTEGER DEFAULT 0'],['users','display_name','TEXT'],['users','job_title','TEXT'],['users','mobile','TEXT'],['users','email','TEXT'],['users','employee_id','INTEGER'],['payments','reconciled','INTEGER DEFAULT 0'],['users','role',"TEXT DEFAULT 'admin'"],['projects','retention_pct','REAL DEFAULT 0'],['parties','bank_name','TEXT'],['parties','iban','TEXT'],['projects','emirate',"TEXT DEFAULT 'dubai'"],['invoices','kind',"TEXT DEFAULT 'invoice'"],['invoices','original_id','INTEGER'],['invoices','voided','INTEGER DEFAULT 0'],['invoices','void_reason','TEXT'],['payments','cheque_date','TEXT'],['payments','cheque_status',"TEXT DEFAULT 'cleared'"]].forEach(a => addCol(...a));
+[['quotes','attention','TEXT'],['quotes','location','TEXT'],['quotes','plot_no','TEXT'],['quotes','noc_ref','TEXT'],['quotes','scope','TEXT'],['quotes','contract_basis','TEXT'],['quotes','payment_terms','TEXT'],['quotes','contract_role',"TEXT DEFAULT 'main'"],['quotes','materials','TEXT'],['quotes','cover_title','TEXT'],['quotes','cover_subtitle','TEXT'],['projects','contract_role','TEXT'],['users','totp_secret','TEXT'],['sessions','method','TEXT'],['users','totp_on','INTEGER DEFAULT 0'],['users','totp_last','INTEGER DEFAULT 0'],['users','display_name','TEXT'],['users','job_title','TEXT'],['users','mobile','TEXT'],['users','email','TEXT'],['users','employee_id','INTEGER'],['payments','reconciled','INTEGER DEFAULT 0'],['users','role',"TEXT DEFAULT 'admin'"],['projects','retention_pct','REAL DEFAULT 0'],['parties','bank_name','TEXT'],['parties','iban','TEXT'],['parties','code','TEXT'],['projects','emirate',"TEXT DEFAULT 'dubai'"],['invoices','kind',"TEXT DEFAULT 'invoice'"],['invoices','original_id','INTEGER'],['invoices','voided','INTEGER DEFAULT 0'],['invoices','void_reason','TEXT'],['payments','cheque_date','TEXT'],['payments','cheque_status',"TEXT DEFAULT 'cleared'"]].forEach(a => addCol(...a));
 
 // ---- employee number (Employee No.): "T" + a sequence of at least 3 digits (T001 … T999, T1000 …), fixed for life, never given
 // again. The sequence lives in its own counter row (never max(id) or a count). A trigger gives the number in the same statement —
@@ -78,8 +78,9 @@ const CONTRACT_ROLES = ['main', 'sub'];
 // Editable columns per table (whitelist) and numeric columns
 const bad = m => { const e = new Error(m); e.status = 400; throw e; };
 const TABLES = {
-  parties:  { cols: ['type','name','trn','phone','email','address','notes','bank_name','iban'],
-    check: r => { if (r.trn && !C.validTrn(r.trn)) bad('TRN must be 15 digits'); if (r.iban && !C.validIban(r.iban)) bad('Invalid UAE IBAN'); } },
+  parties:  { cols: ['type','name','code','trn','phone','email','address','notes','bank_name','iban'],
+    check: r => { if ('code' in r) { r.code = String(r.code ?? '').trim().toUpperCase() || null; if (r.code && !/^[A-Z0-9]{0,11}[A-Z]$/.test(r.code)) bad('Client code: up to 12 English letters and digits, ending with a letter (e.g. ABC)'); }
+      if (r.trn && !C.validTrn(r.trn)) bad('TRN must be 15 digits'); if (r.iban && !C.validIban(r.iban)) bad('Invalid UAE IBAN'); } },
   projects: { cols: ['code','name','client_id','location','emirate','contract_value','retention_pct','start_date','end_date','status','notes','contract_role'], num: ['contract_value','retention_pct'],
     check: r => { if ('contract_role' in r) { if (r.contract_role === '' || r.contract_role == null) r.contract_role = null; else if (!CONTRACT_ROLES.includes(r.contract_role)) bad('Contract role must be main or sub'); } } },
   boq_items: { cols: ['project_id','section','description','unit','qty','rate','cost_rate','done_pct'], num: ['qty','rate','cost_rate','done_pct'], check: r => { if (r.done_pct !== undefined && (r.done_pct < 0 || r.done_pct > 100)) bad('Completion % must be between 0 and 100'); } },
@@ -104,12 +105,28 @@ const all = (t) => db.prepare(`SELECT * FROM ${t} ORDER BY id DESC`).all();
 const docTotals = C.docTotals;
 const parseItems = r => { try { return JSON.parse(r.items || '[]'); } catch { return []; } };
 
-// Brand-guideline reference: TC26/01-CLIENT  (company prefix + 2-digit year / sequence in year - short client or entity code)
+const docPrefix = () => (db.prepare("SELECT value FROM settings WHERE key='doc_prefix'").get()?.value || 'TC').toUpperCase();
+// short code from a name: its first meaningful word
+const nameCode = entity => (String(entity || '').split(/[\s,.-]+/).filter(w => !/^(the|al|llc|l\.l\.c|co|ltd|est|trading|general)$/i.test(w))[0] || '').replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 8);
+// Letters: TC26/01-CLIENT  (company prefix + 2-digit year / sequence in year - short entity code)
 function brandRef(table, col, entity) {
-  const pre = (db.prepare("SELECT value FROM settings WHERE key='doc_prefix'").get()?.value || 'TC').toUpperCase(), yy = String(new Date().getFullYear()).slice(2), head = `${pre}${yy}/`;
+  const yy = String(new Date().getFullYear()).slice(2), head = `${docPrefix()}${yy}/`;
   const max = db.prepare(`SELECT ${col} v FROM ${table} WHERE ${col} LIKE ?`).all(head + '%').reduce((m, r) => Math.max(m, parseInt(String(r.v).slice(head.length), 10) || 0), 0);
-  const code = String(entity || '').split(/[\s,.-]+/).filter(w => !/^(the|al|llc|l\.l\.c|co|ltd|est|trading|general)$/i.test(w))[0] || '';
-  return `${head}${String(max + 1).padStart(2, '0')}${code ? '-' + code.replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 8) : ''}`;
+  const code = nameCode(entity);
+  return `${head}${String(max + 1).padStart(2, '0')}${code ? '-' + code : ''}`;
+}
+// Quotations: TC26/12-CLIENT  (company prefix + 2-digit year / month of the quotation - client code); a further offer to the same client in
+// the same month adds 2, 3 … (TC26/12-CLIENT2); a revision adds -R, -R2 … (quoteRevision). The code is the client's own, else from its name.
+function quoteRef(clientId, date) {
+  const p = db.prepare('SELECT name, code FROM parties WHERE id=?').get(+clientId || 0), d = /^\d{4}-(0[1-9]|1[0-2])-\d\d/.test(date || '') ? date : today();
+  const head = `${docPrefix()}${d.slice(2, 4)}/${d.slice(5, 7)}-${p?.code || nameCode(p?.name).replace(/\d+$/, '') || 'QT'}`;   // never ends with a digit: that is the sequence
+  const max = db.prepare('SELECT number v FROM quotes WHERE substr(number,1,?)=?').all(head.length, head).reduce((m, r) => { const x = /^(\d*)(-R\d*)?$/.exec(r.v.slice(head.length)); return x ? Math.max(m, +x[1] || 1) : m; }, 0);
+  return max ? head + (max + 1) : head;
+}
+function quoteRevision(number) {
+  const head = String(number || '').replace(/-R\d*$/, '') + '-R';
+  const max = db.prepare('SELECT number v FROM quotes WHERE substr(number,1,?)=?').all(head.length, head).reduce((m, r) => { const x = /^\d*$/.exec(r.v.slice(head.length)); return x ? Math.max(m, +x[0] || 1) : m; }, 0);
+  return max ? head + (max + 1) : head;
 }
 function nextNumber(table, prefix, col = 'number') {
   const year = new Date().getFullYear();
@@ -565,7 +582,7 @@ const mailCfgFor = () => {
   if (!st.smtp_host || !st.smtp_from) bad('Email is not configured — set the SMTP details in Settings');
   return { host: st.smtp_host, port: st.smtp_port, secure: st.smtp_secure === '1', user: st.smtp_user, pass: st.smtp_pass, from: st.smtp_from, fromName: st.company_name };
 };
-const ctx = { numberEmployees, createSession, internalSecret: crypto.randomBytes(24).toString('hex'), tx, postOnce, brandRef, vatReport: (...a) => vatReport(...a), db, send, bad, audit, readBody, getSettings, enrich, today, round, C, nextNumber, parseItems, TABLES, ROLES, can, DATA_DIR, inCash, countable, sessionUser, projectRows, payrollRows, applyPayroll, mailCfg: mailCfgFor, sendMail, validEmail, docHtml, toText, hooks: {} };
+const ctx = { numberEmployees, createSession, internalSecret: crypto.randomBytes(24).toString('hex'), tx, postOnce, brandRef, quoteRef, vatReport: (...a) => vatReport(...a), db, send, bad, audit, readBody, getSettings, enrich, today, round, C, nextNumber, parseItems, TABLES, ROLES, can, DATA_DIR, inCash, countable, sessionUser, projectRows, payrollRows, applyPayroll, mailCfg: mailCfgFor, sendMail, validEmail, docHtml, toText, hooks: {} };
 ctx.siteScope = me => siteScope(me);
 ctx.recordProject = recordProject;
 ctx.restricted = require('./lib/restricted')(ctx);                      // whose personal money the office administrator never sees
@@ -980,6 +997,16 @@ async function api(req, res, url) {
     db.prepare("UPDATE quotes SET status='accepted', project_id=? WHERE id=?").run(r.lastInsertRowid, q.id);
     return send(res, 200, { project_id: Number(r.lastInsertRowid) });
   }
+  // a revised offer: a new draft with the same content and the next -R number; the one already issued stays as it is
+  if (a === 'quotes' && c === 'revise' && method === 'POST') {
+    const q = db.prepare('SELECT * FROM quotes WHERE id=?').get(+b);
+    if (!q) return send(res, 404, { error: 'not found' });
+    if (q.project_id) bad('This quotation is already a project — record the change as a variation');
+    const row = { ...Object.fromEntries(TABLES.quotes.cols.map(k => [k, q[k]])), number: quoteRevision(q.number), date: today(), status: 'draft' }, ks = Object.keys(row);
+    const id = Number(db.prepare(`INSERT INTO quotes(${ks.join(',')}) VALUES(${ks.map(() => '?').join(',')})`).run(...Object.values(row)).lastInsertRowid);
+    audit(req, 'create', 'quotes', id, `${row.number} (revision of ${q.number})`);
+    return send(res, 200, { id, number: row.number });
+  }
 
   for (const m of MODULES) if (m.handle && await m.handle(req, res, url, parts, me)) return;
 
@@ -1039,7 +1066,7 @@ async function api(req, res, url) {
       guardInvoice(); spec.check?.(row);
       if (a === 'payments') checkPayment(row, null);
       if (a === 'invoices' && row.number && db.prepare('SELECT 1 FROM invoices WHERE number=?').get(row.number)) bad(`Invoice number ${row.number} already exists`);
-      if (a === 'quotes' && !row.number) row.number = brandRef('quotes', 'number', db.prepare('SELECT name FROM parties WHERE id=?').get(+row.client_id)?.name);
+      if (a === 'quotes' && !row.number) row.number = quoteRef(row.client_id, row.date);
       else if (spec.prefix && !row.number) row.number = nextNumber(a, spec.prefix);
       if (a === 'projects' && !row.code) row.code = nextNumber('projects', 'PRJ', 'code');
       if (['quotes','invoices'].includes(a) && row.vat_pct === undefined) { const st = getSettings(); row.vat_pct = (st.vat_registered === '0' ? 0 : +st.vat_pct || 5); }                // not VAT-registered → 0%
