@@ -18,7 +18,7 @@ B = [
 ("### 2.2 بيانات الشركة", "### 2.2 Company details", "04-settings-company", "الإعدادات — بيانات الشركة", "Settings — company details", [
  ("اسم الشركة بالإنجليزية والعربية كما في الرخصة، ويُطبع على كل المستندات.", "Company name in English and Arabic as on the licence; printed on every document."),
  ("الرقم الضريبي (15 رقماً). بدونه لا تُصدر فواتير ضريبية صحيحة.", "VAT TRN (15 digits). Without it tax invoices are not valid."),
- ("بادئة الترقيم، مثل TC، فتصبح أرقام العروض والخطابات TC26/01-CLIENT.", "Numbering prefix, e.g. TC, so quotations and letters are numbered TC26/01-CLIENT."),
+ ("بادئة الترقيم، مثل TC، فتصبح أرقام العروض TC26/12-CLIENT.", "Numbering prefix, e.g. TC, so quotations are numbered TC26/12-CLIENT."),
  ("رقم المنشأة في وزارة الموارد البشرية، وبنك الشركة ورمز التوجيه والآيبان: كلها مطلوبة لملف رواتب WPS.", "MOHRE establishment ID, company bank, routing code and IBAN: all required for the WPS salary file."),
  ("إذا لم تُسجَّل الشركة في الضريبة بعد اختر «لا»، فتصبح الضريبة 0% ويكون عنوان المستند «فاتورة».", "If the company is not VAT-registered yet choose No: VAT becomes 0% and documents are titled Invoice."),
  ("بيانات البنك التي تظهر أسفل كل فاتورة ليحوّل لك العميل عليها.", "Bank details printed at the bottom of every invoice so clients can pay you."),

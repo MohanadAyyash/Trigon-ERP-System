@@ -152,7 +152,7 @@ Menu: **Settings** → first card.
    - **VAT TRN (15 digits)** — required to issue tax invoices
    - **Corporate tax TRN**
    - **Phone**, **Email**, **Website**, **P.O. Box**, **Address (English)**, **Address (Arabic)**
-   - **Document reference prefix (e.g. TC)** — quotations and letters are numbered like `TC26/01-CLIENT`
+   - **Document reference prefix (e.g. TC)** — quotations are numbered like `TC26/12-CLIENT` (year / month - client code, see 6.1), letters like `TC26/01-CLIENT` (year / running number)
    - **Licence authority**, **Trade licence no.**, **Licence expiry** (you get an alert before it expires)
    - **Default VAT %** (normally 5) and **Currency** (AED)
    - **MOHRE establishment ID (13 digits)**, **Company bank**, **Company bank routing code (9 digits)**, **Company IBAN** — all needed for the WPS salary file
@@ -171,7 +171,7 @@ Menu: **Settings** → first card.
 
 1. Company name in English and Arabic as on the licence; printed on every document.
 2. VAT TRN (15 digits). Without it tax invoices are not valid.
-3. Numbering prefix, e.g. TC, so quotations and letters are numbered TC26/01-CLIENT.
+3. Numbering prefix, e.g. TC, so quotations are numbered TC26/12-CLIENT.
 4. MOHRE establishment ID, company bank, routing code and IBAN: all required for the WPS salary file.
 5. If the company is not VAT-registered yet choose No: VAT becomes 0% and documents are titled Invoice.
 6. Bank details printed at the bottom of every invoice so clients can pay you.
@@ -366,7 +366,7 @@ Menu: **Clients & suppliers**. Do this before quotations, invoices and purchases
 
 1. Press **+ Add**.
 2. **Type**: **Client**, **Supplier** or **Subcontractor**.
-3. **Name** (required).
+3. **Name** (required). For a client also fill **Client code**: the short English code in the quotation number (e.g. `ABC` gives `TC26/12-ABC`); up to 12 letters and digits, ending with a letter.
 4. **Tax registration no. (TRN)** — required for tax invoices to VAT-registered businesses, and for recovering input VAT from suppliers.
 5. **Phone**, **Email** (used when emailing quotations/invoices), **Address** (required on tax invoices).
 6. **Bank name**, **IBAN**, **Notes**.
@@ -442,7 +442,7 @@ Menu: **Quotations**.
 
 ### 6.1 Create a quotation
 1. Press **+ New**.
-2. **Quote no.** — leave empty to get the automatic number (e.g. `TC26/01-CLIENT`).
+2. **Quote no.** — leave empty to get the automatic number: prefix and year / **month of the quotation** - client code, e.g. `TC26/12-CLIENT`. A second offer to the same client in the same month becomes `TC26/12-CLIENT2`, then `3`… The client code comes from the client's record (section 4); without one, the first letters of the first three words of the name are used, without LLC (Alpha Omega Contracting LLC → `AOC`; a one-word name is used whole).
 3. **Date**, **Client**, **Project name**, **Validity (days)** (default 30), **Status** (Draft), **VAT %**.
 4. Lines: for each line fill **Description**, **Unit**, **Qty**, **Rate** and choose VAT (**Standard 5%**, **Zero-rated** or **Exempt**). Press **+ Line** for more lines and **×** to delete a line. The subtotal, VAT and total update as you type.
 5. **Notes** and **Terms** (pre-filled from Settings).
@@ -528,7 +528,10 @@ Open the quotation, then:
 
 <!--/img-->
 
-### 6.3 Convert to a project
+### 6.3 Revise a quotation
+Open the quotation and press **Revise (-R)**. A new draft is created with the same content, today's date and the next revision number (`TC26/12-CLIENT-R`, then `-R2`, `-R3`…). Change it and send it; the quotation already issued stays as it is. A quotation already converted to a project cannot be revised: record the change as a variation.
+
+### 6.4 Convert to a project
 When the client accepts, open the quotation and press **Convert to project**. The project is created and the quotation lines are copied into the project's **BOQ**.
 
 ---
@@ -538,7 +541,7 @@ When the client accepts, open the quotation and press **Convert to project**. Th
 Menu: **Projects**.
 
 ### 7.1 Add a project
-Either convert a quotation (6.3) or a tender (5.2), or:
+Either convert a quotation (6.4) or a tender (5.2), or:
 1. Press **+ Add**.
 2. **Code** (e.g. P-2026-01), **Project name** (required), **Client**, **Location**. **Division** (Buildings or Roads; see 49).
 3. **Emirate (for VAT return)** — needed for box 1 of the VAT return.
