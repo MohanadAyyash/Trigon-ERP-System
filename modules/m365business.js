@@ -55,6 +55,8 @@ module.exports = ctx => {
   for (const [c, d] of [['want_fp', 'TEXT'], ['src_fp', 'TEXT'], ['next_attempt_at', 'TEXT'], ['fails', 'INTEGER DEFAULT 0'], ['source', 'TEXT']])
     if (!db.prepare('PRAGMA table_info(m365_documents)').all().some(x => x.name === c)) db.exec(`ALTER TABLE m365_documents ADD COLUMN ${c} ${d}`);
   if (!db.prepare('PRAGMA table_info(m365_mail_log)').all().some(x => x.name === 'party_id')) db.exec('ALTER TABLE m365_mail_log ADD COLUMN party_id INTEGER');   // RFQ: which supplier
+  // copies the ERP itself saved in a library they no longer belong to (the division of the record changed): moved to the site's recycle bin
+  db.exec('CREATE TABLE IF NOT EXISTS m365_cleanup(id INTEGER PRIMARY KEY, drive_id TEXT NOT NULL, item_id TEXT NOT NULL, note TEXT, fails INTEGER DEFAULT 0, next_attempt_at TEXT, error TEXT, created TEXT, UNIQUE(drive_id, item_id))');
   db.exec('CREATE INDEX IF NOT EXISTS m365_documents_due ON m365_documents(status, next_attempt_at)');
   const now = () => new Date().toISOString();
   const env = () => (typeof process !== 'undefined' && process.env) || {};
@@ -70,6 +72,26 @@ module.exports = ctx => {
   }
 
   // ---------- configuration (from .env, like the rest of Microsoft 365; read on every call) ----------
+  // One library per division (optional): M365_SHAREPOINT_DRIVE_ID_<DIVISION CODE> for each division, and M365_SHAREPOINT_OVERHEAD_DRIVE_ID for
+  // what belongs to no division. SharePoint permissions are set per library, so a wrong place is a leak: anything unclear here (an unknown
+  // division, a bad ID, no overhead library) stops saving with a message instead of falling back to another division's library.
+  // null = not used: one library for everything, exactly as before.
+  function splitCfg(e, sp) {
+    const by = {};
+    for (const [k, v] of Object.entries(e)) { const m = /^M365_SHAREPOINT_DRIVE_ID_([A-Z0-9_]+)$/.exec(k); if (m && String(v || '').trim()) by[m[1].toLowerCase()] = String(v).trim(); }
+    const overhead = String(e.M365_SHAREPOINT_OVERHEAD_DRIVE_ID || '').trim();
+    if (!Object.keys(by).length && !overhead) return null;
+    if (sp.enabled) {
+      const known = new Set((ctx.divisions ? ctx.divisions() : []).map(d => d.code));
+      for (const [code, id] of Object.entries(by)) if (!known.has(code) || !G.validDriveId(id)) sp.missing.push(`M365_SHAREPOINT_DRIVE_ID_${code.toUpperCase()}`);
+      if (!Object.keys(by).length) sp.missing.push('M365_SHAREPOINT_DRIVE_ID_<DIVISION>');
+      if (!G.validDriveId(overhead)) sp.missing.push('M365_SHAREPOINT_OVERHEAD_DRIVE_ID');
+      const ids = [...Object.values(by), overhead].filter(Boolean), hr = String(e.M365_HR_DRIVE_ID || '').trim();
+      if (new Set(ids).size !== ids.length) sp.missing.push('M365_SHAREPOINT_DRIVE_ID_* (the same library is used twice)');
+      if (hr && ids.includes(hr)) sp.missing.push('M365_SHAREPOINT_DRIVE_ID_* (the HR library cannot be used)');
+    }
+    return { by, overhead };
+  }
   function bizCfg() {
     const e = env(), base = ctx.m365Config ? ctx.m365Config() : { configured: false };
     const sp = { enabled: e.M365_SHAREPOINT_ENABLED === '1', siteId: String(e.M365_SHAREPOINT_SITE_ID || '').trim(), driveId: String(e.M365_SHAREPOINT_DRIVE_ID || '').trim(),
@@ -79,6 +101,7 @@ module.exports = ctx => {
       if (!G.validDriveId(sp.driveId)) sp.missing.push('M365_SHAREPOINT_DRIVE_ID');
       if (!base.enabled || !base.configured) sp.missing.push('Microsoft 365 (M365_*)');
     }
+    sp.split = splitCfg(e, sp);
     const extra = String(e.M365_TEAMS_EXTRA_HOSTS || '').split(',').map(x => x.trim()).filter(Boolean), url = String(e.M365_TEAMS_WEBHOOK_URL || '').trim();
     const teams = { enabled: !!url, urlOk: !!url && G.teamsUrlOk(url, extra), host: (() => { try { return new URL(url).hostname; } catch { return null; } })(), includeAmounts: e.M365_TEAMS_INCLUDE_AMOUNTS === '1', url };
     const outlook = { enabled: e.M365_OUTLOOK_ENABLED === '1' && !!base.enabled && !!base.configured };
@@ -88,13 +111,13 @@ module.exports = ctx => {
   // configuration changes are audited (names / hosts / flags only: never the webhook URL, which carries a signature)
   function noteBizConfig(c) {
     const e = env(), hrc = [e.M365_HR_ENABLED === '1', String(e.M365_HR_DRIVE_ID || '').trim(), String(e.M365_HR_LIBRARY || ''), String(e.M365_HR_GROUP || '')];
-    const fp = crypto.createHash('sha256').update(JSON.stringify([c.sp.enabled, c.sp.siteId, c.sp.driveId, c.sp.root, c.teams.enabled, c.teams.host, c.teams.includeAmounts, c.outlook.enabled, ...hrc,
+    const fp = crypto.createHash('sha256').update(JSON.stringify([c.sp.enabled, c.sp.siteId, c.sp.driveId, c.sp.root, ...(c.sp.split ? [c.sp.split] : []), c.teams.enabled, c.teams.host, c.teams.includeAmounts, c.outlook.enabled, ...hrc,
       c.teams.url ? crypto.createHash('sha256').update(c.teams.url).digest('hex') : null])).digest('hex');
     const old = db.prepare("SELECT value FROM settings WHERE key='m365_biz_config_fp'").get()?.value;
     if (old === fp) return;
     db.prepare('INSERT OR REPLACE INTO settings VALUES(?,?)').run('m365_biz_config_fp', fp);
     if (old !== undefined || c.sp.enabled || c.teams.enabled || c.outlook.enabled || hrc[0])
-      sysAudit('system', 'config-change', 0, `hr-library=${hrc[0] ? `on "${hrc[2] || 'Trigon ERP Documents - HR'}"` : 'off'} sharepoint=${c.sp.enabled ? (c.sp.configured ? 'on' : 'incomplete: ' + c.sp.missing.join(',')) : 'off'} root="${c.sp.root}" outlook=${c.outlook.enabled ? 'on' : 'off'} teams=${c.teams.enabled ? (c.teams.urlOk ? c.teams.host : 'invalid destination') : 'off'} amounts=${c.teams.includeAmounts ? 'shown' : 'hidden'}`);
+      sysAudit('system', 'config-change', 0, `hr-library=${hrc[0] ? `on "${hrc[2] || 'Trigon ERP Documents - HR'}"` : 'off'} sharepoint=${c.sp.enabled ? (c.sp.configured ? 'on' : 'incomplete: ' + c.sp.missing.join(',')) : 'off'} root="${c.sp.root}" libraries=${c.sp.split ? [...Object.keys(c.sp.split.by), 'overhead'].join('+') : 'one'} outlook=${c.outlook.enabled ? 'on' : 'off'} teams=${c.teams.enabled ? (c.teams.urlOk ? c.teams.host : 'invalid destination') : 'off'} amounts=${c.teams.includeAmounts ? 'shown' : 'hidden'}`);
   }
 
   // ---------- health (last success / failure per feature; no secrets) ----------
@@ -159,13 +182,16 @@ module.exports = ctx => {
   const kKey = k => k.key || 'id';
   const kFp = (k, r) => k.fp ? k.fp(r) : r;          // what makes a new SharePoint version (default: the whole row)
   const kGet = (k, id) => /^\d+$/.test(String(id)) ? db.prepare(`SELECT * FROM (${kSql(k)}) WHERE ${kKey(k)}=?`).get(+id) : null;
-  const scopeOk = (me, projectId) => { const sc = ctx.siteScope ? ctx.siteScope(me) : null; return !sc || projectId == null || sc.projects.has(+projectId); };
+  // the same rule as the lists: a project-limited role that sees money (project / division manager) gets a record with no project only when
+  // it carries their own division (a quotation that is not a project yet)
+  const scopeOk = (me, projectId, divisionId) => { const sc = ctx.siteScope ? ctx.siteScope(me) : null;
+    return !sc || (projectId != null ? sc.projects.has(+projectId) : !sc.money || (sc.division != null && divisionId === sc.division)); };
   // the record, after the ERP's own role and project checks (write = upload / send). 404 for a record the user may not see.
   function record(me, entity, id, write) {
     const k = KINDS[entity]; if (!k) throw fail(404, 'not found');
     if (!can(me.role, write ? 'PUT' : 'GET', k.acl)) throw fail(403, 'your role does not allow this action');
     const r = kGet(k, id);
-    if (!r || !scopeOk(me, r.project_id)) throw fail(404, 'not found');
+    if (!r || !scopeOk(me, r.project_id, r.division_id)) throw fail(404, 'not found');
     return { k, r, rid: r[kKey(k)], number: (k.number ? k.number(r) : r.number) || `${entity}-${r[kKey(k)]}` };
   }
 
@@ -192,29 +218,30 @@ module.exports = ctx => {
   }
   // put one file into SharePoint and record it. Same record + type = same file (replaced, versioned); unchanged content is not re-sent.
   // conflict 'rename' (staff attachments): never replaces another file of the same name, SharePoint picks "name 1.ext"; sameContent: unchanged = same bytes
-  async function spUpload(c, { entity, entityId, docType, folders, fileName, content, mime, by, conflict = 'replace', sameContent = false }) {
+  async function spUpload(c, { entity, entityId, docType, folders, fileName, content, mime, by, drive: driveId = c.sp.driveId, conflict = 'replace', sameContent = false }) {
     if (!c.sp.configured) throw fail(503, c.sp.enabled ? `SharePoint is not configured (${c.sp.missing.join(', ')})` : 'SharePoint is not switched on', 'not_configured');
     if (!DOC_TYPES.includes(docType)) throw fail(400, 'Invalid document type');
     if (!Buffer.isBuffer(content) || !content.length) throw fail(400, 'The file is empty', 'invalid_file');
     if (content.length > MAX_SESSION) throw fail(413, `The file is larger than ${MAX_SESSION / 1048576} MB (SharePoint upload limit of this integration)`, 'too_large');
     const name = G.safeName(fileName, { max: 120 }), path = G.safePath([c.sp.root, ...folders]), sha = crypto.createHash('sha256').update(content).digest('hex');
     let d = docRow(entity, entityId, docType);
-    if (d && d.status === 'uploaded' && d.sha256 === sha && (sameContent || d.file_name === name)) return { ...docView(d), unchanged: true };
+    if (d && d.status === 'uploaded' && d.sha256 === sha && (sameContent || d.file_name === name) && (!d.drive_id || d.drive_id === driveId)) return { ...docView(d), unchanged: true };
     if (!d) { db.prepare("INSERT OR IGNORE INTO m365_documents(entity,entity_id,doc_type,status,updated_at) VALUES(?,?,?,'pending',?)").run(entity, entityId, docType, now()); d = docRow(entity, entityId, docType); }
     // one upload at a time per document (a stuck one is taken over after 2 minutes)
     const took = db.prepare("UPDATE m365_documents SET status='uploading', attempts=attempts+1, updated_at=? WHERE id=? AND (status!='uploading' OR updated_at<?)").run(now(), d.id, new Date(Date.now() - 120e3).toISOString());
     if (!took.changes) throw fail(409, 'This document is being uploaded right now — try again in a minute', 'busy');
     try {
       if (faultOn()) throw G.gerr('graph_unavailable', 'Microsoft 365 is unavailable — try again later (TEST FAULT: TRIGON_M365_FAULT=sharepoint)');   // simulated 503
-      const drive = G.seg(c.sp.driveId, G.validDriveId), target = G.encPath([...path, name]);
+      const drive = G.seg(driveId, G.validDriveId), target = G.encPath([...path, name]);
       const item = content.length > MAX_UPLOAD ? await sessionUpload(c, drive, target, content, conflict)
         : await appGraph(c, 'PUT', `/drives/${drive}/root:/${target}:/content?@microsoft.graph.conflictBehavior=${conflict === 'rename' ? 'rename' : 'replace'}`,
           { body: content, headers: { 'Content-Type': mime || 'application/octet-stream' }, idempotent: true, timeout: 4 * G.timeoutMs() });
       if (!item || !G.validItemId(String(item.id || ''))) throw G.gerr('bad_response', 'SharePoint did not confirm the upload');
       const url = G.safeWebUrl(item.webUrl), stored = conflict === 'rename' && item.name ? G.safeName(item.name, { max: 140 }) : name;
       db.prepare("UPDATE m365_documents SET status='uploaded', error=NULL, file_name=?, site_id=?, drive_id=?, item_id=?, web_url=?, sha256=?, size=?, uploaded_at=?, uploaded_by=?, updated_at=? WHERE id=?")
-        .run(stored, c.sp.siteId, c.sp.driveId, item.id, url, sha, content.length, now(), by, now(), d.id);
+        .run(stored, c.sp.siteId, driveId, item.id, url, sha, content.length, now(), by, now(), d.id);
       sysAudit(by, 'sharepoint-upload', entityId, `${entity} #${entityId} ${docType}/${stored} → SharePoint (${G.encPath(path)})`); mark('sharepoint', true);
+      if (d.item_id && d.drive_id && d.drive_id !== driveId) discard(d.drive_id, d.item_id, `${entity} #${entityId} ${docType}`);   // it moved to another library: the old copy goes, now that the new one is there
       return docView(docRow(entity, entityId, docType));
     } catch (e) {
       const msg = e.graph || e.code ? e.message : 'SharePoint upload failed';
@@ -223,6 +250,22 @@ module.exports = ctx => {
       throw fail(e.status && e.status < 500 && !e.graph ? e.status : 502, msg, e.code);
     }
   }
+  const discard = (driveId, itemId, note) => { db.prepare('INSERT OR IGNORE INTO m365_cleanup(drive_id,item_id,note,next_attempt_at,created) VALUES(?,?,?,?,?)').run(driveId, itemId, note, now(), now()); };
+  // Graph's DELETE puts the file in the site's recycle bin (it can be restored there). Only files this ERP uploaded itself, by the item ID it
+  // recorded, and only from its own libraries; never one that a record still points to.
+  async function cleanup(c, limit) {
+    let n = 0; const mine = new Set([c.sp.driveId, ...(c.sp.split ? [...Object.values(c.sp.split.by), c.sp.split.overhead] : [])]);
+    for (const x of db.prepare('SELECT * FROM m365_cleanup WHERE next_attempt_at<=? ORDER BY id LIMIT ?').all(now(), limit)) {
+      const done = () => db.prepare('DELETE FROM m365_cleanup WHERE id=?').run(x.id);
+      if (!mine.has(x.drive_id) || db.prepare('SELECT 1 FROM m365_documents WHERE drive_id=? AND item_id=?').get(x.drive_id, x.item_id)) { done(); continue; }
+      try {
+        try { await appGraph(c, 'DELETE', `/drives/${G.seg(x.drive_id, G.validDriveId)}/items/${G.seg(x.item_id, G.validItemId)}`, { expect: 'none', idempotent: true }); }
+        catch (e) { if (e.code !== 'not_found') throw e; }                 // already gone
+        done(); n++; sysAudit(SYS.username, 'sharepoint-old-copy-recycled', 0, `${x.note}: the copy in the previous library is in the SharePoint recycle bin`);
+      } catch (e) { const fails = x.fails + 1; db.prepare('UPDATE m365_cleanup SET fails=?, error=?, next_attempt_at=? WHERE id=?').run(fails, String(e.message || 'failed').slice(0, 200), new Date(Date.now() + backoffMs(fails)).toISOString(), x.id); }
+    }
+    return n;
+  }
   // the ERP's own PDF of a record (the same as Print → PDF)
   async function recordPdf(entity, id, me) {
     const k = KINDS[entity]; if (!k.render) throw fail(400, 'This record has no printed form', 'invalid_file');
@@ -230,7 +273,38 @@ module.exports = ctx => {
     if (!Buffer.isBuffer(pdf) || !pdf.length) throw fail(503, 'The PDF of this record could not be made', 'pdf_unavailable');
     return pdf;
   }
-  const recordJob = (c, entity, k, r, rid, pdf, by) => spUpload(c, { entity, entityId: rid, docType: k.docType, folders: [projectFolder(r.project_id), k.docType],
+  // ---------- where a file goes ----------
+  // With one library: <project>/<type>, as always. With a library per division: the library of the record's division (its project's, else
+  // its own), the overhead library when it has none, and a supplier's papers together: <project>/Suppliers/<supplier>/<type>.
+  const projDivision = id => db.prepare('SELECT division_id d FROM projects WHERE id=?').get(id)?.d ?? null;
+  const divisionOf = r => {
+    if (r.project_id != null) return projDivision(r.project_id);
+    let split = []; try { split = JSON.parse(r.allocation || '[]'); } catch { /* not split */ }       // an expense split across projects: theirs, when it is one division
+    if (Array.isArray(split) && split.length) { const ds = [...new Set(split.map(a => projDivision(+a.project_id)))]; return ds.length === 1 ? ds[0] : null; }
+    return r.division_id ?? null;
+  };
+  const libraryOf = (c, divisionId) => { const code = divisionId == null ? null : (ctx.divisions().find(d => d.id === +divisionId) || {}).code; return c.sp.split.by[code] || c.sp.split.overhead; };
+  const partyName = id => db.prepare('SELECT name FROM parties WHERE id=?').get(id)?.name || `Party ${id}`;
+  // open: true = no division chosen. A copy already saved stays where it is until somebody chooses one.
+  function place(c, { row, partyId, legacy }) {
+    if (!c.sp.split) return { drive: c.sp.driveId, folders: legacy };
+    const div = divisionOf(row), type = legacy[legacy.length - 1];
+    return { drive: libraryOf(c, div), open: div == null, folders: partyId ? [projectFolder(row.project_id), 'Suppliers', partyName(partyId), type] : [projectFolder(row.project_id), type] };
+  }
+  const supplierOf = (entity, r) => entity === 'purchase_orders' || entity === 'subcontracts' ? r.party_id : entity === 'sub_certs' ? db.prepare('SELECT party_id p FROM subcontracts WHERE id=?').get(r.subcontract_id)?.p : null;
+  const recordPlace = (c, entity, k, r) => place(c, { row: r, partyId: supplierOf(entity, r), legacy: [projectFolder(r.project_id), k.docType] });
+  // the divisions a supplier / client belongs to: chosen on its card, else those of its projects, orders, subcontracts, expenses and quotations
+  function partyDivisions(id) {
+    const v = String(db.prepare('SELECT sp_division v FROM parties WHERE id=?').get(id)?.v || '');
+    if (v === 'all') return ctx.divisions().map(d => d.id);
+    if (v) return [+v];
+    return db.prepare(`SELECT DISTINCT d FROM (
+      SELECT p.division_id d FROM projects p WHERE p.client_id=?1 OR p.id IN (SELECT project_id FROM bills WHERE party_id=?1 UNION SELECT project_id FROM purchase_orders WHERE party_id=?1 UNION SELECT project_id FROM subcontracts WHERE party_id=?1)
+      UNION SELECT division_id FROM bills WHERE party_id=?1 AND project_id IS NULL UNION SELECT division_id FROM quotes WHERE client_id=?1 AND project_id IS NULL) WHERE d IS NOT NULL ORDER BY d`).all(id).map(x => x.d);
+  }
+  // no division chosen: a file already saved is updated in the library where it is
+  const driveOf = (entity, id, type, p) => (p.open && docRow(entity, id, type)?.drive_id) || p.drive;
+  const recordJob = (c, entity, k, r, rid, pdf, by, p = recordPlace(c, entity, k, r)) => spUpload(c, { entity, entityId: rid, docType: k.docType, drive: driveOf(entity, rid, k.docType, p), folders: p.folders,
     fileName: `${(k.number ? k.number(r) : r.number) || `${entity}-${rid}`}.pdf`, content: pdf, mime: 'application/pdf', by });
   async function uploadRecord(me, entity, id) {
     const c = bizCfg(); noteBizConfig(c);
@@ -257,16 +331,33 @@ module.exports = ctx => {
   };
   const ATT = Object.fromEntries(Object.entries(ATT_BY_WORDS).map(([e, fn]) => [e, r => { const parts = fn(r), s = structuredFolder(r.doc_type); return s ? [...parts.slice(0, -1), s] : parts; }]));
   const attTarget = r => { const parts = ATT[r.entity](r); return { folders: parts, docType: parts[parts.length - 1] }; };   // the last folder is the document type
+  const ATT_TABLE = { purchase_order: 'purchase_orders', subcontract: 'subcontracts', bill: 'bills', invoice: 'invoices', client_pc: 'client_pcs' };
+  // the places of an attachment: one, except the own papers of a supplier who works for several divisions (licence, TRN certificate…): a copy in
+  // each division's library. key = its row in m365_documents ('documents', and 'documents+<library>' for the other copies).
+  function attPlaces(c, r) {
+    const t = attTarget(r), one = p => [{ key: 'documents', docType: t.docType, ...p }];
+    if (!c.sp.split) return one({ drive: c.sp.driveId, folders: t.folders });
+    if (r.entity !== 'party') {
+      const row = r.entity === 'project' ? { project_id: r.entity_id } : db.prepare(`SELECT * FROM ${ATT_TABLE[r.entity]} WHERE id=?`).get(r.entity_id) || {};
+      return one(place(c, { row, partyId: ['purchase_order', 'subcontract', 'bill'].includes(r.entity) ? row.party_id : null, legacy: t.folders }));
+    }
+    const folders = ['General', ...t.folders], divs = partyDivisions(r.entity_id), libs = [...new Set(divs.map(d => libraryOf(c, d)))];
+    if (!libs.length) return one({ drive: c.sp.split.overhead, folders, open: true });
+    const cur = docRow('documents', r.id, t.docType)?.drive_id, main = libs.includes(cur) ? cur : libs[0];
+    const code = drive => Object.keys(c.sp.split.by).find(k => c.sp.split.by[k] === drive) || 'overhead';
+    return libs.map(drive => ({ key: drive === main ? 'documents' : `documents+${code(drive)}`, docType: t.docType, drive, folders }));
+  }
+  const isAtt = entity => entity === 'documents' || entity.startsWith('documents+');
   const attFp = r => fpOf([r.entity, r.entity_id, r.category, r.name, r.size, r.mime, ...(r.doc_type ? [r.doc_type] : [])]);   // (unchanged for attachments without a structured type)
   function attachment(me, docId, write) {
     const r = /^\d+$/.test(String(docId)) ? db.prepare('SELECT * FROM documents WHERE id=?').get(+docId) : null;
     if (!r || !ATT[r.entity]) throw fail(404, 'not found');
     if (!(ctx.docAllowed ? ctx.docAllowed(me.role, r.entity, write) : me.role === 'admin')) throw fail(403, 'your role does not allow this action');
-    if (r.entity === 'project' && !scopeOk(me, r.entity_id)) throw fail(404, 'not found');
+    if (ctx.docVisible && !ctx.docVisible(me, r)) throw fail(404, 'not found');      // of another project / division
     return r;
   }
-  const attachmentJob = (c, r, by) => { const t = attTarget(r), data = r.data !== undefined ? r.data : db.prepare('SELECT data FROM documents WHERE id=?').get(r.id)?.data;
-    return spUpload(c, { entity: 'documents', entityId: r.id, docType: t.docType, folders: t.folders, fileName: r.name, content: Buffer.from(data || []), mime: r.mime, by, conflict: 'rename', sameContent: true }); };
+  const attachmentJob = (c, r, by, t = attPlaces(c, r)[0]) => { const data = r.data !== undefined ? r.data : db.prepare('SELECT data FROM documents WHERE id=?').get(r.id)?.data;
+    return spUpload(c, { entity: t.key, entityId: r.id, docType: t.docType, folders: t.folders, drive: driveOf(t.key, r.id, t.docType, t), fileName: r.name, content: Buffer.from(data || []), mime: r.mime, by, conflict: 'rename', sameContent: true }); };
   async function uploadAttachment(me, docId, by = me.username) {
     const c = bizCfg(); noteBizConfig(c);
     const r = attachment(me, docId, true);
@@ -302,14 +393,16 @@ module.exports = ctx => {
   // employee papers: their own library, folders and rules (modules/m365hr.js), on the same queue
   const HR = require('./m365hr')(ctx, { env, now, fail, sysAudit, mark, appGraph, fpOf, retryLater, docRow, faultOn, uploadUrlOk, backoffMs, SYS, STANDALONE, MAX_UPLOAD, MAX_SESSION, CHUNK });
   // the reconciler: queue every ready record / attachment whose current version is not in SharePoint yet
-  function scan(a) {
-    const out = { queued: 0, adopted: 0 }, t = now(), byKey = new Map(), lastUp = new Map();     // the mapping, read once per scan
-    for (const m of db.prepare('SELECT * FROM m365_documents ORDER BY id').all()) { byKey.set(`${m.entity}|${m.entity_id}|${m.doc_type}`, m); if (m.status === 'uploaded') lastUp.set(`${m.entity}|${m.entity_id}`, m); }
-    const want = (entity, id, type, fp, anyType) => {
+  function scan(c, a) {
+    const out = { queued: 0, adopted: 0 }, t = now(), byKey = new Map(), lastUp = new Map(), byDoc = new Map();     // the mapping, read once per scan
+    for (const m of db.prepare('SELECT * FROM m365_documents ORDER BY id').all()) { byKey.set(`${m.entity}|${m.entity_id}|${m.doc_type}`, m); if (m.status === 'uploaded') lastUp.set(`${m.entity}|${m.entity_id}`, m); if (m.entity.startsWith('documents+')) byDoc.set(m.entity_id, [...(byDoc.get(m.entity_id) || []), m]); }
+    const want = (entity, id, type, fp, anyType, to) => {
       let m = byKey.get(`${entity}|${id}|${type}`);
       if (!m && anyType) { const o = lastUp.get(`${entity}|${id}`); if (o && (o.src_fp == null || o.src_fp === fp)) m = o; }
-      if (m && m.src_fp === fp) return;                                                                   // in SharePoint as it is now
-      if (m && m.status === 'uploaded' && m.src_fp == null) { db.prepare('UPDATE m365_documents SET src_fp=?, want_fp=? WHERE id=?').run(fp, fp, m.id); out.adopted++; return; }   // saved before automatic sync: taken as is
+      const moved = !!(m && c.sp.split && !to.open && m.status === 'uploaded' && m.item_id && m.drive_id && m.drive_id !== to.drive);   // its division has another library now
+      if (m && m.src_fp === fp && !moved) return;                                                         // in SharePoint as it is now
+      if (moved && m.doc_type !== type) db.prepare('UPDATE m365_documents SET doc_type=? WHERE id=?').run(type, m.id);
+      if (m && m.status === 'uploaded' && m.src_fp == null && !moved) { db.prepare('UPDATE m365_documents SET src_fp=?, want_fp=? WHERE id=?').run(fp, fp, m.id); out.adopted++; return; }   // saved before automatic sync: taken as is
       if (m && m.status === 'uploading') return;
       if (m && m.want_fp === fp && ['queued', 'failed'].includes(m.status)) return;                       // already waiting (keeps its back-off)
       if (!m) db.prepare("INSERT OR IGNORE INTO m365_documents(entity,entity_id,doc_type,status,want_fp,next_attempt_at,fails,source,updated_at) VALUES(?,?,?,'queued',?,?,0,'auto',?)").run(entity, id, type, fp, t, t);
@@ -321,7 +414,7 @@ module.exports = ctx => {
       for (const r of db.prepare(kSql(k)).all()) {
         if (a.from && String(r[k.date || 'date'] || '9999') < a.from) continue;
         if (k.ready(r)) continue;
-        want(entity, r[kKey(k)], k.docType, fpOf(kFp(k, r)));
+        want(entity, r[kKey(k)], k.docType, fpOf(kFp(k, r)), false, recordPlace(c, entity, k, r));
       }
     }
     if (a.attachments) {
@@ -329,7 +422,13 @@ module.exports = ctx => {
       for (const r of db.prepare(`SELECT id, entity, entity_id, category, doc_type, name, mime, size, created FROM documents WHERE entity IN (${ents.map(() => '?').join(',')})`).all(...ents)) {
         if (a.from && String(r.created || '9999') < a.from) continue;
         if (!r.size || r.size > MAX_SESSION) continue;
-        want('documents', r.id, attTarget(r).docType, attFp(r), true);
+        const places = attPlaces(c, r);
+        for (const p of places) want(p.key, r.id, p.docType, attFp(r), true, p);
+        // a copy in the library of a division the supplier no longer works for
+        if (c.sp.split) for (const m of byDoc.get(r.id) || []) if (!places.some(p => p.key === m.entity)) {
+          if (m.item_id && m.drive_id && !places.some(p => p.drive === m.drive_id)) discard(m.drive_id, m.item_id, `${m.entity} #${m.entity_id} ${m.doc_type}`);
+          db.prepare('DELETE FROM m365_documents WHERE id=?').run(m.id);
+        }
       }
     }
     return out;
@@ -341,10 +440,11 @@ module.exports = ctx => {
     if (HR.isHr(d.entity)) return HR.syncOne(c, HR.cfg(c), d);      // never through the projects library
     let fp = null;
     try {
-      if (d.entity === 'documents') {
+      if (isAtt(d.entity)) {
         const r = a.attachments ? db.prepare('SELECT id, entity, entity_id, category, doc_type, name, mime, size FROM documents WHERE id=?').get(d.entity_id) : null;
-        if (!r || !ATT[r.entity] || attTarget(r).docType !== d.doc_type) return drop(), 'dropped';
-        fp = attFp(r); await attachmentJob(c, r, SYS.username);
+        const to = r && ATT[r.entity] && attPlaces(c, r).find(p => p.key === d.entity && p.docType === d.doc_type);
+        if (!to) return drop(), 'dropped';
+        fp = attFp(r); await attachmentJob(c, r, SYS.username, to);
       } else {
         const k = KINDS[d.entity], r = k && k.render && k.docType === d.doc_type ? kGet(k, d.entity_id) : null;
         if (!r || k.ready(r)) return drop(), 'dropped';
@@ -365,7 +465,7 @@ module.exports = ctx => {
     try {
       if (force || dirty || Date.now() - lastScan > envNum('M365_SYNC_SCAN_SECONDS', 300, 10, 86400) * 1000) {
         dirty = false; lastScan = Date.now();
-        if (a.on) Object.assign(res, scan(a));
+        if (a.on) Object.assign(res, scan(c, a));
         const x = HR.scan(c, hc); res.queued += x.queued;
       }
       const stuck = new Date(Date.now() - 300e3).toISOString(), batch = envNum('M365_SYNC_BATCH', 10, 1, 100);
@@ -375,6 +475,7 @@ module.exports = ctx => {
       const due = db.prepare(`SELECT * FROM m365_documents WHERE ((status IN ('queued','failed') AND next_attempt_at IS NOT NULL AND next_attempt_at<=?) OR (status='uploading' AND want_fp IS NOT NULL AND updated_at<?)) ${only} ORDER BY next_attempt_at, id DESC LIMIT ?`)
         .all(now(), stuck, batch);
       for (const d of due) res[await syncOne(c, a, d)]++;
+      if (a.on) { const n = await cleanup(c, batch); if (n) res.recycled = n; }
       lastRun = { at: now(), ...res };
     } finally { running = false; }
     return res;
@@ -538,7 +639,7 @@ module.exports = ctx => {
     if (me.role !== 'admin') return pub;
     const h = health(), names = (() => { try { return JSON.parse(db.prepare("SELECT value FROM settings WHERE key='m365_sp_names'").get()?.value || '{}'); } catch { return {}; } })();
     const counts = db.prepare("SELECT status, COUNT(*) n FROM m365_documents GROUP BY status").all().reduce((o, x) => (o[x.status] = x.n, o), {});
-    return { ...pub, sharepoint: { ...pub.sharepoint, missing: c.sp.missing, root: c.sp.root, site_name: names.site || null, library_name: names.drive || null, documents: counts, health: h.sharepoint || null, sync: syncStatus() },
+    return { ...pub, sharepoint: { ...pub.sharepoint, missing: c.sp.missing, root: c.sp.root, site_name: names.site || null, library_name: names.drive || null, ...(c.sp.split ? { libraries: Object.fromEntries([...Object.keys(c.sp.split.by), 'overhead'].map(k => [k, (names.libraries || {})[k] || null])) } : {}), documents: counts, health: h.sharepoint || null, sync: syncStatus() },
       outlook: { ...pub.outlook, permission: 'Mail.Send (delegated)', health: h.outlook || null },
       teams: { ...pub.teams, destination_ok: c.teams.urlOk, destination_host: c.teams.urlOk ? c.teams.host : null, amounts_shown: c.teams.includeAmounts, health: h.teams || null },
       hr: { ...HR.adminStatus(c), health: h.sharepoint_hr || null } };   // employee documents (administrators only)
@@ -579,7 +680,7 @@ module.exports = ctx => {
           if (m === 'POST' && e2 === 'upload') { if (limited('up:' + me.id, 30, 600e3)) throw fail(429, 'Too many uploads — wait a few minutes'); await readBody(req).catch(() => ({})); return send(res, 200, await uploadRecord(me, c, d)), true; }
         }
         if (b === 'attachments' && c && /^\d+$/.test(c)) {
-          if (m === 'GET') { const r = attachment(me, c, false), t = attTarget(r); return send(res, 200, { ...(docView(docRow('documents', r.id, t.docType)) || { status: 'not_uploaded' }), target: t.folders, auto: autoCfg().on && autoCfg().attachments }), true; }
+          if (m === 'GET') { const r = attachment(me, c, false), t = attPlaces(bizCfg(), r)[0]; return send(res, 200, { ...(docView(docRow('documents', r.id, t.docType)) || { status: 'not_uploaded' }), target: t.folders, auto: autoCfg().on && autoCfg().attachments }), true; }
           if (m === 'POST' && d === 'upload') { if (limited('up:' + me.id, 30, 600e3)) throw fail(429, 'Too many uploads — wait a few minutes'); await readBody(req).catch(() => ({})); return send(res, 200, await uploadAttachment(me, c)), true; }
         }
         if (b === 'rfq-send' && c && m === 'POST') {                // an RFQ to several suppliers, one e-mail each
@@ -625,9 +726,10 @@ module.exports = ctx => {
           try {
             const site = await appGraph(cfg, 'GET', `/sites/${G.seg(cfg.sp.siteId, G.validSiteId)}?$select=id,displayName,webUrl`), drive = await appGraph(cfg, 'GET', `/drives/${G.seg(cfg.sp.driveId, G.validDriveId)}?$select=id,name,driveType`);
             const names = { site: String(site.displayName || '').slice(0, 120), drive: String(drive.name || '').slice(0, 120) };
+            if (cfg.sp.split) { names.libraries = {}; for (const [k, id] of [...Object.entries(cfg.sp.split.by), ['overhead', cfg.sp.split.overhead]]) names.libraries[k] = String((await appGraph(cfg, 'GET', `/drives/${G.seg(id, G.validDriveId)}?$select=id,name`)).name || '').slice(0, 120); }
             db.prepare('INSERT OR REPLACE INTO settings VALUES(?,?)').run('m365_sp_names', JSON.stringify(names)); mark('sharepoint', true);
             audit(req, 'sharepoint-test', 'm365', 0, `site "${names.site}", library "${names.drive}"`);
-            return send(res, 200, { ok: 1, site_name: names.site, library_name: names.drive }), true;
+            return send(res, 200, { ok: 1, site_name: names.site, library_name: names.libraries ? Object.values(names.libraries).join(' · ') : names.drive, ...(names.libraries ? { libraries: names.libraries } : {}) }), true;
           } catch (x) { mark('sharepoint', false, x.message); throw fail(502, x.graph ? x.message : 'SharePoint could not be reached', x.code); }
         }
         if (b === 'teams' && c === 'test' && m === 'POST') {

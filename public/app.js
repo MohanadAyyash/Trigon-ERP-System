@@ -421,6 +421,7 @@ const partyFields = async () => [
   { k: 'name', ar: 'الاسم', en: 'Name', req: 1 }, { k: 'code', ar: 'اختصار العميل بالإنجليزي في رقم عرض السعر (مثل ABC)', en: 'Client code in the quotation number (e.g. ABC)' }, { k: 'trn', ar: 'الرقم الضريبي (TRN)', en: 'Tax registration no. (TRN)' },
   { k: 'phone', ar: 'الهاتف', en: 'Phone' }, { k: 'email', ar: 'البريد', en: 'Email', type: 'email' }, { k: 'address', ar: 'العنوان (مطلوب في الفاتورة الضريبية)', en: 'Address (required on tax invoices)' },
   { k: 'bank_name', ar: 'اسم البنك', en: 'Bank name' }, { k: 'iban', ar: 'رقم الآيبان IBAN', en: 'IBAN' },
+  { k: 'sp_division', ar: 'قسم أوراقه على SharePoint (الرخصة، الشهادة الضريبية)', en: 'Division of its papers in SharePoint (licence, TRN certificate)', type: 'select', options: [['', tr('تلقائي: حسب مشاريعه', 'Automatic: by its projects')], ['all', tr('كل الأقسام', 'All divisions')], ...(await divisionOpts()).filter(o => o[0] !== '')] },
   { k: 'notes', ar: 'ملاحظات', en: 'Notes', type: 'textarea', full: 1 }];
 PAGES.parties = () => crud({ title: tr('العملاء والموردون', 'Clients & suppliers'), table: 'parties', fields: partyFields, extra: xl('parties'), onModal: (m, row) => row && window.docsPanel && docsPanel(m, 'party', row.id, ['admin', 'accountant', 'manager', 'division_manager'].includes(ME.role)),
   cols: [{ ar: 'الاسم', en: 'Name', k: 'name' }, { ar: 'النوع', en: 'Type', f: r => tr(...PTYPE[r.type] || ['', '']) }, { ar: 'TRN', en: 'TRN', k: 'trn' }, { ar: 'الهاتف', en: 'Phone', k: 'phone' }, { ar: 'البريد', en: 'Email', k: 'email' }] });

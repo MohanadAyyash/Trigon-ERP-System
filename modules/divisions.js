@@ -22,6 +22,11 @@ module.exports = ctx => {
     T.cols.push('division_id'); T.num = [...(T.num || []), 'division_id'];
     T.check = r => { if (prev) prev(r); if ('division_id' in r) { r.division_id = +r.division_id || null; if (r.division_id && !exists(r.division_id)) bad('Unknown division'); } };
   }
+  // the division whose SharePoint library keeps a supplier's / client's own papers (licence, TRN certificate…): empty = by its projects and
+  // expenses, 'all' = a copy in each division's library, else one division. It says where files are saved, nothing else.
+  addCol('parties', 'sp_division', 'TEXT');
+  { const T = TABLES.parties, prev = T.check; T.cols.push('sp_division');
+    T.check = r => { if (prev) prev(r); if ('sp_division' in r) { const v = String(r.sp_division ?? '').trim(); r.sp_division = v || null; if (v && v !== 'all' && !(/^\d+$/.test(v) && exists(v))) bad('Unknown division'); } }; }
   const list = () => db.prepare('SELECT * FROM divisions ORDER BY id').all();
   const NOT_COST = ['asset', 'sub_advance'];                              // as in the project figures: an asset bought or an advance paid is not a cost
 
@@ -97,7 +102,7 @@ module.exports = ctx => {
       }
       if (m === 'DELETE' && /^\d+$/.test(b || '')) {
         const id = +b; if (!exists(id)) return send(res, 404, { error: 'not found' }), true;
-        if (['projects', 'employees', 'bills'].some(t => db.prepare(`SELECT 1 FROM ${t} WHERE division_id=?`).get(id))) bad('This division is in use — make it inactive instead');
+        if (['projects', 'employees', 'bills'].some(t => db.prepare(`SELECT 1 FROM ${t} WHERE division_id=?`).get(id)) || db.prepare('SELECT 1 FROM parties WHERE sp_division=?').get(String(id))) bad('This division is in use — make it inactive instead');
         db.prepare('DELETE FROM divisions WHERE id=?').run(id); audit(req, 'delete', 'divisions', id);
         return send(res, 200, { ok: 1 }), true;
       }
