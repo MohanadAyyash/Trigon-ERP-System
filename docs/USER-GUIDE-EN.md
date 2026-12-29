@@ -369,7 +369,7 @@ Menu: **Clients & suppliers**. Do this before quotations, invoices and purchases
 3. **Name** (required). For a client also fill **Client code**: the short English code in the quotation number (e.g. `ABC` gives `TC26/12-ABC`); up to 12 letters and digits, ending with a letter.
 4. **Tax registration no. (TRN)** — required for tax invoices to VAT-registered businesses, and for recovering input VAT from suppliers.
 5. **Phone**, **Email** (used when emailing quotations/invoices), **Address** (required on tax invoices).
-6. **Bank name**, **IBAN**, **Notes**.
+6. **Bank name**, **IBAN**, **Notes**. **Division of its papers in SharePoint**: leave it on *Automatic* (by its projects), or choose one division or all of them (section 44).
 7. Press **Save**.
 8. Open the record again to attach documents (trade licence, VAT certificate…) in the **Attached documents** panel.
 
@@ -2125,6 +2125,10 @@ These appear only when the administrator has switched them on. Trigon ERP stays 
 **SharePoint: automatic.** You do not need to press anything. As soon as a document is issued or approved, the ERP saves its PDF in the company's SharePoint library, in the project's folder by type (for example `Trigon Civil Projects / P-101 - Villa / Purchase Orders / PO-0007.pdf`), and saves it again when it changes (SharePoint keeps the earlier versions).
 - Saved automatically: purchase orders once issued (and approved, if above the approval limit), quotations once sent, tax invoices and credit notes, subcontract agreements, approved subcontractor payment certificates, interim payment certificates and submitted payment applications. Drafts and cancelled orders are not saved. A void invoice is not printed, so its copy stays as it was issued.
 - **Attachments you add** are copied to the folder of their **Document type**: choose it from the list when you upload — Drawing, Delivery Note, Supplier Invoice, Contract, RFI, Submittal, HSE, Site Photo or Other (Other goes to *Documents*). The type you choose always decides the folder. If no type is chosen (older attachments), the folder is guessed from the description (e.g. *drawing*, *invoice*, *مخطط*); a picture goes to *Site Photos*. Company papers are never copied. Employee papers go to their own HR library (below), never to the projects library.
+- **A library for each division** (when the administrator has set it up): everything of a buildings project or quotation is saved in the buildings library, everything of roads in the roads library, with the same folders in both. Company overheads and records with no division go to the management library.
+  - **Suppliers are inside the project:** purchase orders, subcontracts, certificates, delivery notes and invoices of a supplier go to *project / Suppliers / supplier name*. An RFQ goes to several suppliers, so it stays in the project's *RFQs*.
+  - **A supplier's own papers** (licence, TRN certificate) go to *General / Suppliers / supplier name* in the division it works for; if it works for several, each division gets a copy.
+  - **Changing the division** of a project or quotation moves its copies: the new copy is saved first, then the old one goes to the SharePoint recycle bin. A copy with no division stays where it is until you choose one, so always choose the **Division** of a quotation.
 - The **Microsoft 365** box on the record shows *Saved in SharePoint* (with **Open**), *Queued* (it will be saved within minutes) or *SharePoint upload failed* with the reason and the time of the next automatic try. If Microsoft is unavailable the ERP keeps trying by itself; nothing is lost and the record in the ERP never changes.
 - **Save now** / **Retry now** / **Update the copy** are still there if you want the copy at once.
 
