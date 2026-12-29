@@ -90,14 +90,14 @@ async function rfqSendPanel(m, row, suppliers, saveFirst, onSent) {
 
 PAGES.rfq = async () => {
   const [rows, projects, parties] = await Promise.all([api('GET', 'rfqs'), api('GET', 'projects'), api('GET', 'parties').catch(() => [])]);
-  const suppliers = parties.filter(p => p.type !== 'client');
+  const suppliers = parties.filter(p => p.type !== 'client'); const divs = await divisionOpts();
   main(`<div class="bar"><h1>${tr('طلبات الأسعار (RFQ)', 'Requests for quotation')}</h1><span class="sp"></span>${canOps('rfqs') ? `<button class="btn" id="add">+ ${tr('طلب جديد', 'New RFQ')}</button>` : ''}</div>
   <p class="muted">${tr('أدخل البنود المطلوبة ثم أسعار كل مورد؛ يقارن النظام الإجمالي ويُبرز الأقل، وبنقرة واحدة تُحوَّل الترسية إلى أمر شراء.', 'List the items, enter each supplier’s prices; the system compares totals, highlights the lowest and turns the award into a purchase order in one click.')}</p>
   <div class="tw"><table><thead><tr><th>${tr('الرقم', 'No.')}</th><th>${tr('التاريخ', 'Date')}</th><th>${tr('الوصف', 'Description')}</th><th>${tr('المشروع', 'Project')}</th><th class="n">${tr('عروض', 'Quotes')}</th><th>${tr('الحالة', 'Status')}</th></tr></thead><tbody>
   ${rows.map(r => `<tr class="click" data-id="${r.id}"><td>${esc(r.number)}</td><td>${esc(r.date)}</td><td>${esc(r.description || '')}</td><td>${esc(r.project_name || '')}</td><td class="n">${r.quotes.length}</td><td>${tag(r.status)}</td></tr>`).join('') || `<tr><td colspan="6" class="muted">${tr('لا توجد طلبات', 'No RFQs yet')}</td></tr>`}</tbody></table></div>`);
   const open = row => {
     const st = { items: row ? row.items.map(i => ({ ...i })) : [{ description: '', unit: '', qty: 1 }], quotes: row ? row.quotes.map(q => ({ party_id: q.party_id, rates: [...(q.rates || [])], delivery_days: q.delivery_days || '', notes: q.notes || '' })) : [] };
-    const m = modal(`<h2>${row ? esc(row.number) : tr('طلب أسعار جديد', 'New RFQ')} ${row ? tag(row.status) : ''}</h2><div class="f2">${field({ k: 'project_id', ar: 'المشروع', en: 'Project', type: 'select', options: refOpts(projects, p => `${p.code || ''} ${p.name}`) }, row?.project_id)}${field({ k: 'description', ar: 'الوصف', en: 'Description' }, row?.description)}${field({ k: 'due_date', ar: 'آخر موعد لتقديم العروض', en: 'Quotations due by', type: 'date' }, row?.due_date)}${field({ k: 'deliver_to', ar: 'مكان التسليم', en: 'Deliver to' }, row?.deliver_to)}${field({ k: 'terms', ar: 'شروط ومتطلبات للمورد (تظهر في الطلب)', en: 'Terms and requirements for the supplier (printed on the request)', type: 'textarea', full: 1 }, row?.terms)}</div><div id="mx"></div>
+    const m = modal(`<h2>${row ? esc(row.number) : tr('طلب أسعار جديد', 'New RFQ')} ${row ? tag(row.status) : ''}</h2><div class="f2">${field({ k: 'project_id', ar: 'المشروع', en: 'Project', type: 'select', options: refOpts(projects, p => `${p.code || ''} ${p.name}`) }, row?.project_id)}${ME.role === 'division_manager' ? '' : field({ k: 'division_id', ar: 'القسم (لطلب بدون مشروع)', en: 'Division (for an RFQ with no project)', type: 'select', options: divs }, row ? row.division_id : typeof divSel === 'function' ? divSel() : '')}${field({ k: 'description', ar: 'الوصف', en: 'Description' }, row?.description)}${field({ k: 'due_date', ar: 'آخر موعد لتقديم العروض', en: 'Quotations due by', type: 'date' }, row?.due_date)}${field({ k: 'deliver_to', ar: 'مكان التسليم', en: 'Deliver to' }, row?.deliver_to)}${field({ k: 'terms', ar: 'شروط ومتطلبات للمورد (تظهر في الطلب)', en: 'Terms and requirements for the supplier (printed on the request)', type: 'textarea', full: 1 }, row?.terms)}</div><div id="mx"></div>
       <div class="acts"><button class="btn" id="save">${tr('حفظ', 'Save')}</button>${row ? `<button class="btn sec" id="rprint">${tr('طباعة الطلب', 'Print request')}</button><button class="btn sec" id="rpdf">PDF</button>` : ''}<button class="btn sec" id="cancel">${tr('إغلاق', 'Close')}</button><span class="sp"></span>${row ? `<button class="btn bad" id="del">${tr('حذف', 'Delete')}</button>` : ''}</div>`, true);
     const draw = () => {
       const tot = q => st.items.reduce((s, it, i) => s + (+it.qty || 0) * (+q.rates[i] || 0), 0), full = q => st.items.every((_, i) => +q.rates[i] > 0);
@@ -124,7 +124,7 @@ PAGES.rfq = async () => {
     };
     draw();
     $('#cancel', m).onclick = closeModal;
-    const body = () => ({ project_id: val(m, 'project_id'), description: val(m, 'description'), due_date: val(m, 'due_date'), deliver_to: val(m, 'deliver_to'), terms: val(m, 'terms'), items: st.items.filter(i => i.description), quotes: st.quotes.filter(q => q.party_id) });
+    const body = () => ({ project_id: val(m, 'project_id'), ...(ME.role === 'division_manager' ? {} : { division_id: val(m, 'division_id') }), description: val(m, 'description'), due_date: val(m, 'due_date'), deliver_to: val(m, 'deliver_to'), terms: val(m, 'terms'), items: st.items.filter(i => i.description), quotes: st.quotes.filter(q => q.party_id) });
     $('#save', m).onclick = guard(async () => {
       row ? await api('PUT', 'rfqs/' + row.id, body()) : await api('POST', 'rfqs', body()); closeModal(); render();
     });

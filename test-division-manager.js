@@ -48,6 +48,8 @@ server.listen(0, async () => {
     const clB = ok(await call('POST', 'expense_claims', { employee_id: EBO, date: '2026-10-06', description: 'Villa taxi', amount: 40, paid_from: 'own' })).id;
     const clR = ok(await call('POST', 'expense_claims', { employee_id: ER, date: '2026-10-06', description: 'Road taxi', amount: 40, paid_from: 'own' })).id;
 
+    const rqR = ok(await call('POST', 'rfqs', { description: 'ROADSONLY kerbs', division_id: RD })).id, rqC = ok(await call('POST', 'rfqs', { description: 'COMPANYONLY paper' })).id;
+    assert.equal((await call('POST', 'rfqs', { description: 'x', division_id: 999 })).s, 400, 'unknown division');
     // ---- an existing project manager account is upgraded to division manager ----
     ok(await call('POST', 'users', { username: 'abdx', password: 'pass1234', role: 'manager', employee_id: EM }));
     const uid = ok(await call('GET', 'users')).find(u => u.username === 'abdx').id;
@@ -87,6 +89,24 @@ server.listen(0, async () => {
       assert.equal((await call('POST', 'projects', { name: 'Other', division_id: RD })).s, 403, 'a project of another division');
       assert.equal((await call('PUT', `projects/${pB}`, { division_id: RD })).s, 403, 'moving a project out of the division');
       ok(await call('POST', 'purchase_orders', { party_id: sup, project_id: pB, date: '2026-10-07', items: items(10) }), 'a PO of a division project');
+      // quotations before a project: drafts of their own division; sending, awarding and deleting are the administrator's
+      const nq = ok(await call('POST', 'quotes', { client_id: client, project_name: 'New villa offer', items: items(700) }), 'a new quotation').id, one = id => ctx.db.prepare('SELECT * FROM quotes WHERE id=?').get(id);
+      assert.equal(one(nq).division_id, BLD, 'takes their division'); assert.equal(one(nq).status, 'draft'); assert.match(one(nq).number, /^TC/);
+      ok(await call('PUT', `quotes/${nq}`, { notes: 'checked', items: items(750), division_id: '' })); assert.equal(one(nq).division_id, BLD); assert.equal(one(nq).notes, 'checked');
+      for (const [m, u, b] of [['POST', 'quotes', { client_id: client, items: items(1), division_id: RD }], ['PUT', `quotes/${nq}`, { division_id: RD }], ['PUT', `quotes/${qtR}`, { notes: 'x' }], ['POST', `quotes/${qtR}/revise`, {}], ['POST', 'quotes', { client_id: client, items: items(1), project_id: pR }],
+        ['POST', `quotes/${nq}/convert`, {}], ['POST', `quotes/${nq}/share`, {}], ['POST', `quotes/${nq}/email`, { to: 'a@example.com' }], ['DELETE', `quotes/${nq}`]]) assert.equal((await call(m, u, b)).s, 403, `${m} ${u} ${JSON.stringify(b)}`);
+      assert.equal((await call('POST', 'quotes', { client_id: client, items: items(1), status: 'sent' })).s, 400, 'not sent by them'); assert.equal((await call('PUT', `quotes/${nq}`, { status: 'accepted' })).s, 400, 'not accepted by them'); assert.equal(one(nq).status, 'draft');
+      ctx.db.prepare("UPDATE quotes SET status='sent', share_token='SECRETTOKEN' WHERE id=?").run(nq);
+      assert.ok(!(await call('GET', `quotes/${nq}`)).t.includes('SECRETTOKEN'), 'never the client\'s acceptance link');
+      assert.equal((await call('PUT', `quotes/${nq}`, { items: items(1) })).s, 400, 'a sent quotation is fixed'); const rv = ok(await call('POST', `quotes/${nq}/revise`, {})); assert.match(rv.number, /-R$/); assert.equal(one(rv.id).status, 'draft'); assert.equal(one(rv.id).division_id, BLD);
+      assert.equal((await call('GET', `doc/quotes/${nq}`)).s, 200, 'prints their offer'); { const r = await call('GET', `doc/quotes/${qtR}`); assert.equal(r.s, 403); clean(r, 'print of a roads quote'); }
+      const hit = await call('GET', 'search?q=offer'); assert.ok(hit.t.includes('New villa offer'), hit.t.slice(0, 200)); clean(hit, 'search');
+      // RFQs before a project
+      const rq = ok(await call('POST', 'rfqs', { description: 'Villa blocks', items: [{ description: 'Blocks', unit: 'no', qty: 10 }], quotes: [{ party_id: sup, rates: [2] }] }), 'a new RFQ').id;
+      assert.equal(ctx.db.prepare('SELECT division_id d FROM rfqs WHERE id=?').get(rq).d, BLD); ok(await call('PUT', `rfqs/${rq}`, { description: 'Villa blocks 20 cm', project_id: '' })); ok(await call('GET', `doc/rfqs/${rq}`));
+      assert.deepEqual(ok(await call('GET', 'rfqs')).map(r => r.id), [rq], 'their division\'s RFQs only'); for (const id of [rqR, rqC]) { const r = await call('PUT', `rfqs/${id}`, { description: 'x' }); assert.equal(r.s, 403); assert.equal((await call('GET', `doc/rfqs/${id}`)).s, 403); }
+      assert.equal((await call('POST', 'rfqs', { description: 'x', division_id: RD })).s, 403); assert.equal((await call('POST', 'rfqs', { description: 'x', project_id: pR })).s, 403);
+      { const r = await call('POST', `rfqs/${rq}/award`, { party_id: sup }); assert.equal(r.s, 400); assert.match(r.t, /project/i); } ok(await call('PUT', `rfqs/${rq}`, { project_id: pB })); ok(await call('POST', `rfqs/${rq}/award`, { party_id: sup }), 'awarded once it has a project');
       // staff approvals: their division's staff only
       assert.ok((await call('POST', `expense_claims/${clR}/decide`, { status: 'approved' })).s >= 400, 'another division\'s worker');
       assert.ok((await call('POST', `expense_claims/${clB}/decide`, { status: 'approved' })).s >= 400, 'their limit is not set yet: the administrator approves');
@@ -99,6 +119,23 @@ server.listen(0, async () => {
     assert.ok(ctx.staffApproval.approverIds(10, EBO).includes(uid), 'told about their own staff\'s requests');
     assert.ok(!ctx.staffApproval.approverIds(600, EBO).includes(uid), 'not above their limit');
     assert.ok(!ctx.staffApproval.approverIds(10, ER).includes(uid), 'not about another division\'s');
+    // the screens of a division manager (skipped where no Chromium is installed, e.g. CI)
+    let browser = null; try { browser = await require(process.env.PLAYWRIGHT_PATH || 'playwright').chromium.launch({ executablePath: process.env.CHROME_PATH || undefined }); } catch { browser = null; }
+    if (browser) try {
+      const site = base.replace('/api/', ''), c2 = await browser.newContext(); await c2.addCookies([{ name: 'sid', value: sessions.abdx.split('=')[1], url: site }]);
+      const pg = await c2.newPage(), errs = []; pg.on('pageerror', e => errs.push(e.message)); pg.on('dialog', d => { errs.push('dialog: ' + d.message()); d.dismiss(); });
+      await pg.goto(site + '/#quotes'); await pg.waitForSelector('#add'); await pg.click('#add'); await pg.waitForSelector('#save');
+      assert.equal(await pg.$('[name=status]'), null); assert.equal(await pg.$('.overlay [name=division_id]'), null);
+      await pg.selectOption('[name=client_id]', String(client)); await pg.fill('[name=project_name]', 'From the screen'); await pg.fill('#items [data-k=description]', 'Works'); await pg.fill('#items [data-k=rate]', '55'); await pg.click('#save');
+      await pg.waitForSelector('tr.click:has-text("From the screen")'); const sq = ctx.db.prepare("SELECT * FROM quotes WHERE project_name='From the screen'").get(); assert.equal(sq.division_id, BLD); assert.equal(sq.status, 'draft');
+      await pg.click('tr.click:has-text("From the screen")'); await pg.waitForSelector('#revise'); for (const b of ['#conv', '#share', '#mail', '#del']) assert.equal(await pg.$(b), null, b + ' is the administrator\'s'); if (process.env.SHOT) await pg.screenshot({ path: process.env.SHOT + '-quote.png' });
+      await pg.click('#cancel'); ctx.db.prepare("UPDATE quotes SET status='sent' WHERE id=?").run(sq.id); await pg.reload(); await pg.click('tr.click:has-text("From the screen")'); await pg.waitForSelector('#revise'); assert.equal(await pg.$('#save'), null, 'a sent quotation is read only');
+      await pg.click('#cancel'); await pg.goto(site + '/#rfq'); await pg.waitForSelector('#add'); await pg.click('#add'); await pg.waitForSelector('#mx'); assert.equal(await pg.$('.overlay [name=division_id]'), null); await pg.fill('[name=description]', 'RFQ from the screen'); await pg.click('#save');
+      await pg.waitForSelector('tr.click:has-text("RFQ from the screen")'); assert.equal(ctx.db.prepare("SELECT division_id d FROM rfqs WHERE description='RFQ from the screen'").get().d, BLD); if (process.env.SHOT) await pg.screenshot({ path: process.env.SHOT + '-rfq.png' });
+      const c3 = await browser.newContext(); await c3.addCookies([{ name: 'sid', value: sessions.boss.split('=')[1], url: site }]); const p3 = await c3.newPage(); p3.on('pageerror', e => errs.push(e.message));
+      await p3.goto(site + '/#rfq'); await p3.waitForSelector('#add'); await p3.click('#add'); await p3.waitForSelector('.overlay [name=division_id]'); await p3.goto(site + '/#quotes'); await p3.reload(); await p3.waitForSelector('tr.click'); await p3.click('tr.click:has-text("From the screen")'); for (const b of ['#save', '#conv', '#share', '#mail', '#del', '[name=status]']) await p3.waitForSelector(b);
+      assert.deepEqual(errs, []); console.log('  browser: quotation and RFQ screens of a division manager work; the administrator keeps every button');
+    } finally { await browser.close(); } else console.log('  (browser check skipped: no Chromium here)');
     // the administrator: everything, both divisions
     assert.equal(ok(await call('GET', 'projects')).length, 3); assert.equal(ok(await call('GET', 'divisions/report')).rows.length, 3);
     console.log('division manager: all checks passed');
