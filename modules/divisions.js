@@ -102,7 +102,7 @@ module.exports = ctx => {
       }
       if (m === 'DELETE' && /^\d+$/.test(b || '')) {
         const id = +b; if (!exists(id)) return send(res, 404, { error: 'not found' }), true;
-        if (['projects', 'employees', 'bills'].some(t => db.prepare(`SELECT 1 FROM ${t} WHERE division_id=?`).get(id)) || db.prepare('SELECT 1 FROM parties WHERE sp_division=?').get(String(id))) bad('This division is in use — make it inactive instead');
+        if (['projects', 'employees', 'bills'].some(t => db.prepare(`SELECT 1 FROM ${t} WHERE division_id=?`).get(id)) || db.prepare('SELECT 1 FROM parties WHERE sp_division=?').get(String(id)) || ['quotes', 'rfqs'].some(t => db.prepare(`SELECT 1 FROM ${t} WHERE division_id=?`).get(id))) bad('This division is in use — make it inactive instead');
         db.prepare('DELETE FROM divisions WHERE id=?').run(id); audit(req, 'delete', 'divisions', id);
         return send(res, 200, { ok: 1 }), true;
       }

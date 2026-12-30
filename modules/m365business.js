@@ -111,7 +111,7 @@ module.exports = ctx => {
   // configuration changes are audited (names / hosts / flags only: never the webhook URL, which carries a signature)
   function noteBizConfig(c) {
     const e = env(), hrc = [e.M365_HR_ENABLED === '1', String(e.M365_HR_DRIVE_ID || '').trim(), String(e.M365_HR_LIBRARY || ''), String(e.M365_HR_GROUP || '')];
-    const fp = crypto.createHash('sha256').update(JSON.stringify([c.sp.enabled, c.sp.siteId, c.sp.driveId, c.sp.root, ...(c.sp.split ? [c.sp.split] : []), c.teams.enabled, c.teams.host, c.teams.includeAmounts, c.outlook.enabled, ...hrc,
+    const fp = crypto.createHash('sha256').update(JSON.stringify([c.sp.enabled, c.sp.siteId, c.sp.driveId, c.sp.root, ...(c.sp.split ? [c.sp.split] : []), c.teams.enabled, c.teams.host, c.teams.includeAmounts, c.outlook.enabled, ...hrc, ...(PR.fingerprint() ? [PR.fingerprint()] : []),
       c.teams.url ? crypto.createHash('sha256').update(c.teams.url).digest('hex') : null])).digest('hex');
     const old = db.prepare("SELECT value FROM settings WHERE key='m365_biz_config_fp'").get()?.value;
     if (old === fp) return;
@@ -169,7 +169,7 @@ module.exports = ctx => {
     subcontracts: { docType: 'Contracts', acl: 'sc-agreement', table: 'subcontracts', render: 'sc_agreement', label: 'Subcontract Agreement', number: r => r.agreement_no || `SC-${r.id}`, ready: () => null, mailReady: () => null },
     // an RFQ goes to SharePoint once it was sent to suppliers from the system; the suppliers' prices typed in later do not change its copy
     rfqs: { docType: 'RFQs', acl: 'rfqs', table: 'rfqs', render: 'rfqs', label: 'Request for Quotation', ready: r => r.sent_at ? null : 'An RFQ is stored in SharePoint once it is sent to suppliers from the system',
-      fp: r => { const { quotes, status, awarded_party_id, sent_at, ...x } = r; return x; }, mailReady: r => r.status === 'open' ? null : 'This RFQ is closed' },
+      fp: r => { const { quotes, status, awarded_party_id, sent_at, division_id, ...x } = r; return x; }, mailReady: r => r.status === 'open' ? null : 'This RFQ is closed' },
     // subcontractor payment certificates (approved), client payment applications (submitted), interim payment certificates (of a tax invoice)
     sub_certs: { docType: 'Payment Certificates', acl: 'sub_certs', sql: 'SELECT c.*, s.project_id FROM sub_certs c LEFT JOIN subcontracts s ON s.id=c.subcontract_id', render: 'sub_certs', label: 'Subcontractor Payment Certificate',
       ready: r => r.status === 'approved' ? null : 'Only an approved subcontractor payment certificate is stored in SharePoint', mailReady: r => r.status === 'approved' ? null : 'This certificate is not approved yet' },
@@ -392,6 +392,8 @@ module.exports = ctx => {
   }
   // employee papers: their own library, folders and rules (modules/m365hr.js), on the same queue
   const HR = require('./m365hr')(ctx, { env, now, fail, sysAudit, mark, appGraph, fpOf, retryLater, docRow, faultOn, uploadUrlOk, backoffMs, SYS, STANDALONE, MAX_UPLOAD, MAX_SESSION, CHUNK });
+  // pricing folders of quotations (modules/m365pricing.js), on the same run
+  const PR = require('./m365pricing')(ctx, { env, now, fail, sysAudit, mark, appGraph, backoffMs });
   // the reconciler: queue every ready record / attachment whose current version is not in SharePoint yet
   function scan(c, a) {
     const out = { queued: 0, adopted: 0 }, t = now(), byKey = new Map(), lastUp = new Map(), byDoc = new Map();     // the mapping, read once per scan
@@ -476,6 +478,7 @@ module.exports = ctx => {
         .all(now(), stuck, batch);
       for (const d of due) res[await syncOne(c, a, d)]++;
       if (a.on) { const n = await cleanup(c, batch); if (n) res.recycled = n; }
+      if (a.on) { const n = await PR.tick(c, batch); if (n) res.pricing = n; }
       lastRun = { at: now(), ...res };
     } finally { running = false; }
     return res;
@@ -642,6 +645,7 @@ module.exports = ctx => {
     return { ...pub, sharepoint: { ...pub.sharepoint, missing: c.sp.missing, root: c.sp.root, site_name: names.site || null, library_name: names.drive || null, ...(c.sp.split ? { libraries: Object.fromEntries([...Object.keys(c.sp.split.by), 'overhead'].map(k => [k, (names.libraries || {})[k] || null])) } : {}), documents: counts, health: h.sharepoint || null, sync: syncStatus() },
       outlook: { ...pub.outlook, permission: 'Mail.Send (delegated)', health: h.outlook || null },
       teams: { ...pub.teams, destination_ok: c.teams.urlOk, destination_host: c.teams.urlOk ? c.teams.host : null, amounts_shown: c.teams.includeAmounts, health: h.teams || null },
+      pricing: (p => ({ set: p.set, on: p.on, missing: p.missing, divisions: Object.keys(p.by), health: h.pricing || null }))(PR.cfg(c)),
       hr: { ...HR.adminStatus(c), health: h.sharepoint_hr || null } };   // employee documents (administrators only)
   }
 
@@ -669,7 +673,7 @@ module.exports = ctx => {
 
   return {
     async handle(req, res, url, [a, b, c, d, e2], me) {
-      if (a !== 'm365' || !['integrations', 'documents', 'attachments', 'mail', 'sharepoint', 'teams', 'outlook', 'migrate', 'sync', 'rfq-send', 'hr'].includes(b)) return false;
+      if (a !== 'm365' || !['integrations', 'documents', 'attachments', 'mail', 'sharepoint', 'teams', 'outlook', 'migrate', 'sync', 'rfq-send', 'hr', 'pricing'].includes(b)) return false;
       if (STANDALONE) return send(res, 404, { error: 'Microsoft 365 is not available in the standalone edition' }), true;
       const m = req.method;
       try {
@@ -682,6 +686,17 @@ module.exports = ctx => {
         if (b === 'attachments' && c && /^\d+$/.test(c)) {
           if (m === 'GET') { const r = attachment(me, c, false), t = attPlaces(bizCfg(), r)[0]; return send(res, 200, { ...(docView(docRow('documents', r.id, t.docType)) || { status: 'not_uploaded' }), target: t.folders, auto: autoCfg().on && autoCfg().attachments }), true; }
           if (m === 'POST' && d === 'upload') { if (limited('up:' + me.id, 30, 600e3)) throw fail(429, 'Too many uploads — wait a few minutes'); await readBody(req).catch(() => ({})); return send(res, 200, await uploadAttachment(me, c)), true; }
+        }
+        // the pricing folder of a quotation / of the project made from it: the link; POST makes the folder (whoever may prepare the quotation)
+        if (b === 'pricing' && ['quotes', 'projects'].includes(c) && /^\d+$/.test(d || '')) {
+          if (!can(me.role, 'GET', 'quotes')) throw fail(403, 'your role does not allow this action');
+          if (c === 'quotes') record(me, 'quotes', d, false); else if (!db.prepare('SELECT 1 FROM projects WHERE id=?').get(+d) || !scopeOk(me, +d)) throw fail(404, 'not found');
+          const may = c === 'quotes' && can(me.role, 'PUT', 'quotes', d);
+          if (m === 'GET') return send(res, 200, { ...(c === 'quotes' ? PR.ofQuote(bizCfg(), +d) : PR.ofProject(bizCfg(), +d)), can_create: may }), true;
+          if (m === 'POST' && c === 'quotes') {
+            if (!may) throw fail(403, 'your role does not allow this action'); if (limited('pr:' + me.id, 20, 600e3)) throw fail(429, 'Too many — wait a few minutes');
+            const v = await PR.create(bizCfg(), +d); audit(req, 'pricing-folder', 'quotes', +d, v.name || ''); return send(res, 200, { on: true, ...v, can_create: may }), true;
+          }
         }
         if (b === 'rfq-send' && c && m === 'POST') {                // an RFQ to several suppliers, one e-mail each
           if (limited('rfq:' + me.id, 10, 3600e3)) throw fail(429, 'Too many sends in the last hour — wait a while');

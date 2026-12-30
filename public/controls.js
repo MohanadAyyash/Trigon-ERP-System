@@ -136,6 +136,17 @@ window.m365TodoCard = async el => {
 // Everything is decided on the server (role, project, record state); the browser only shows the state and asks.
 let m365IntCache = null;
 const m365Ints = async (fresh) => (!fresh && m365IntCache) || (m365IntCache = await api('GET', 'm365/integrations').catch(() => null));
+// the pricing folder (drawings, workbooks, supplier prices) of a quotation, or of the project made from it
+window.m365PricingLine = async (el, kind, id) => {
+  if (!el || window.STANDALONE) return;
+  const d = await api('GET', `m365/pricing/${kind}/${id}`).catch(() => null); if (!d || !d.on || (kind === 'projects' && !d.web_url)) return;
+  const T = tr('مجلد التسعير', 'Pricing folder');
+  el.innerHTML = `<p>${ico('doc')} <b>${T}</b>: ${d.web_url ? `<a href="${esc(d.web_url)}" target="_blank" rel="noopener noreferrer">${esc(d.name || tr('فتح', 'Open'))}</a>`
+    : d.status === 'no_division' ? `<span class="muted">${tr('اختر قسم العرض أولاً', 'choose the division of the quotation first')}</span>`
+    : d.status === 'failed' ? `<span class="neg">${esc(d.error || '')}</span>` : d.status === 'pending' ? `<span class="muted">${tr('يُجهَّز خلال دقائق', 'ready within minutes')}</span>` : `<span class="muted">${tr('لا يوجد بعد', 'none yet')}</span>`}
+    ${!d.web_url && d.can_create && d.status !== 'no_division' ? ` <button type="button" class="btn sec sm" id="mkpricing">${tr('إنشاء المجلد', 'Create the folder')}</button>` : ''}</p>`;
+  if ($('#mkpricing', el)) $('#mkpricing', el).onclick = guard(async () => { await api('POST', `m365/pricing/${kind}/${id}`, {}); m365PricingLine(el, kind, id); });
+};
 window.m365DocPanel = async (el, entity, id) => {
   const st = await m365Ints(); if (!st || window.STANDALONE) return;
   const canMail = st.outlook.enabled && ['purchase_orders', 'quotes', 'invoices'].includes(entity), canSp = st.sharepoint.configured;   // RFQs: sent from their own "Send to suppliers" panel
@@ -153,7 +164,8 @@ window.m365DocPanel = async (el, entity, id) => {
     const upBtn = d && d.can_upload ? (d.ready ? `<button type="button" class="btn sec sm" id="m365up">${upLabel}</button>` : `<span class="muted">${esc(d.why_not || '')}</span>`) : '';
     const mailBtn = canMail ? (st.me.can_send_mail ? `<button type="button" class="btn sec sm" id="m365mail">${tr('إرسال عبر Outlook', 'Send via Outlook')}</button>`
       : `<span class="muted">${st.me.linked ? tr('للإرسال عبر Outlook: افصل حساب Microsoft ثم اربطه من جديد في الإعدادات.', 'To send through Outlook: Disconnect and Connect your Microsoft account again in Settings.') : tr('للإرسال عبر Outlook اربط حساب Microsoft في الإعدادات.', 'To send through Outlook, connect your Microsoft account in Settings.')}</span>`) : '';
-    box.innerHTML = `<h2>Microsoft 365</h2>${stLine}<div>${upBtn} ${mailBtn}</div>`;
+    box.innerHTML = `<h2>Microsoft 365</h2>${stLine}<div>${upBtn} ${mailBtn}</div>${entity === 'quotes' ? '<div id="qpricing"></div>' : ''}`;
+    if (entity === 'quotes') m365PricingLine($('#qpricing', box), 'quotes', id).catch(() => {});
     if ($('#m365up', box)) $('#m365up', box).onclick = guard(async () => { await api('POST', `m365/documents/${entity}/${id}/upload`, {}); toast(tr('تم الحفظ في SharePoint', 'Saved in SharePoint')); draw(); });
     if ($('#m365mail', box)) $('#m365mail', box).onclick = guard(async () => {
       const to = prompt(tr('أرسل إلى (بريد أو أكثر، مفصولة بفاصلة):', 'Send to (one or more e-mail addresses, comma-separated):'), ''); if (!to) return;
@@ -188,6 +200,7 @@ window.m365IntegrationsCard = async el => {
     ${sp.test_fault ? `<p class="neg"><b>${MK.warn}${tr('وضع اختبار: TRIGON_M365_FAULT=sharepoint — كل الحفظ في SharePoint يفشل عمداً', 'TEST MODE: TRIGON_M365_FAULT=sharepoint — every SharePoint upload fails on purpose')}</b></p>` : ''}
     <p><b>SharePoint</b>: ${sp.enabled ? (sp.configured ? on(true, tr('مضبوط', 'Configured')) : `<span class="neg">${MK.bad}${tr('ناقص', 'Incomplete')}${admin && sp.missing ? ': ' + esc(sp.missing.join(', ')) : ''}</span>`) : on(false)}
       ${admin && sp.configured ? `<br><span class="muted">${tr('الموقع', 'Site')}: ${esc(sp.site_name || '—')} · ${tr('المكتبة', 'Library')}: ${esc(sp.libraries ? Object.entries(sp.libraries).map(([k, n]) => `${k}: ${n || '—'}`).join(' · ') : sp.library_name || '—')} · ${tr('المجلد', 'Folder')}: ${esc(sp.root || '')} · ${tr('محفوظ', 'saved')} ${sp.documents?.uploaded || 0}, ${tr('فشل', 'failed')} ${sp.documents?.failed || 0}</span><br>${hl(sp.health)}` : ''}
+      ${admin && st.pricing && st.pricing.set ? `<br><b>${tr('مجلدات التسعير', 'Pricing folders')}</b>: ${on(st.pricing.on)}${st.pricing.missing.length ? ` <span class="neg">${esc(st.pricing.missing.join(', '))}</span>` : ` <span class="muted">${esc(st.pricing.divisions.join(' · '))}</span>`} ${hl(st.pricing.health)}` : ''}
       ${admin && sp.configured && sp.sync ? m365SyncLine(sp.sync) : ''}
       ${admin && sp.configured ? `<br><button class="btn sec sm" id="m365sptest">${tr('اختبار الاتصال', 'Test connection')}</button> <button class="btn sec sm" id="m365mig">${tr('خطة نقل المرفقات (بدون تنفيذ)', 'Attachment migration plan (dry run)')}</button>` : ''}</p>
     ${admin ? `<p><b>${tr('مستندات الموظفين (SharePoint)', 'Employee documents (SharePoint)')}</b>: ${hr.enabled ? (hr.configured ? on(true, tr('مضبوط', 'Configured')) : `<span class="neg">${MK.bad}${tr('ناقص', 'Incomplete')}: ${esc((hr.missing || []).join(', '))}</span>`) : on(false)}

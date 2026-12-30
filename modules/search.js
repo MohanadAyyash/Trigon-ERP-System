@@ -44,6 +44,7 @@ module.exports = ctx => {
     const sc = ctx.siteScope(me), money = !sc || sc.money;            // site roles never see amounts (as in their sections); the project manager sees those of their projects
     const read = res => can(me.role, 'GET', res);
     const inScope = pid => !sc || (pid != null && sc.projects.has(+pid));
+    const offer = x => inScope(x.project_id) || (!!sc && sc.division != null && x.project_id == null && x.division_id === sc.division);   // a quotation / RFQ of their division, not yet a project
     const near = v => amount != null && v != null && Math.abs(+v - amount) < 0.005;
     const out = [];
     // rank: 0 exact number / reference, 1 amount, 2 starts with, 3 contains; -1 = no match
@@ -65,7 +66,7 @@ module.exports = ctx => {
     const e = enrich(), party = id => e.parties[id]?.name || '';
     if (read('invoices')) add('invoice', e.invoices.filter(i => inScope(i.project_id)), i => ({ id: i.id, rank: rank([i.number], [i.client_name, i.project_name, i.date], [i.total, i.subtotal, i.balance]),
       title: i.number, sub: [i.client_name, i.project_name].filter(Boolean).join(' · '), date: i.date, amount: i.total, route: 'invoices', open: { type: 'invoice', id: i.id } }));
-    if (read('quotes')) add('quote', e.quotes.filter(x => inScope(x.project_id)), x => ({ id: x.id, rank: rank([x.number], [x.client_name, x.project_name, x.date], [x.total, x.subtotal]),
+    if (read('quotes')) add('quote', e.quotes.filter(offer), x => ({ id: x.id, rank: rank([x.number], [x.client_name, x.project_name, x.date], [x.total, x.subtotal]),
       title: x.number, sub: [x.client_name, x.project_name].filter(Boolean).join(' · '), date: x.date, amount: x.total, route: 'quotes', open: { type: 'quote', id: x.id } }));
     if (read('bills')) add('bill', e.bills.filter(b => inScope(b.project_id)), b => ({ id: b.id, rank: rank([b.reference], [b.party_name, b.description, b.project_name, b.date], [b.total, b.amount, b.balance]),
       title: b.reference || b.description || `#${b.id}`, sub: [b.party_name, b.reference ? b.description : '', b.project_name].filter(Boolean).join(' · '), date: b.date, amount: b.total, route: 'bills', open: { type: 'bill', id: b.id } }));
@@ -73,7 +74,7 @@ module.exports = ctx => {
       title: p.reference || p.ref_label || `#${p.id}`, tag: p.kind === 'in' ? 'in' : 'out', sub: [p.party_name, p.ref_label].filter(Boolean).join(' · '), date: p.date, amount: p.amount, route: 'payments', open: { type: 'row', id: p.id } }));
     if (read('purchase_orders') && ctx.poView) add('po', db.prepare('SELECT * FROM purchase_orders').all().filter(p => inScope(p.project_id)).map(ctx.poView), p => ({ id: p.id,
       rank: rank([p.number], [p.supplier_name, p.project_name, p.notes, p.date], [p.total, p.subtotal]), title: p.number, sub: [p.supplier_name, p.project_name].filter(Boolean).join(' · '), date: p.date, amount: p.total, route: 'po', open: { type: 'row', id: p.id } }));
-    if (read('rfqs')) add('rfq', db.prepare('SELECT id, number, date, project_id, description FROM rfqs').all().filter(r => inScope(r.project_id)), r => ({ id: r.id,
+    if (read('rfqs')) add('rfq', db.prepare('SELECT id, number, date, project_id, division_id, description FROM rfqs').all().filter(offer), r => ({ id: r.id,
       rank: rank([r.number], [r.description, e.projects[r.project_id]?.name, r.date]), title: r.number || `#${r.id}`, sub: [r.description, e.projects[r.project_id]?.name].filter(Boolean).join(' · '), date: r.date, amount: null, route: 'rfq', open: { type: 'row', id: r.id } }));
     if (read('subcontracts')) add('subcontract', db.prepare('SELECT id, project_id, party_id, description, contract_value FROM subcontracts').all().filter(s => inScope(s.project_id)), s => ({ id: s.id,
       rank: rank([], [party(s.party_id), s.description, e.projects[s.project_id]?.name], [s.contract_value]), title: party(s.party_id) || `#${s.id}`, sub: [s.description, e.projects[s.project_id]?.name].filter(Boolean).join(' · '), date: null, amount: s.contract_value, route: 'subcontracts', open: { type: 'row', id: s.id } }));

@@ -15,10 +15,11 @@ module.exports = ctx => {
   [['agreement_no', 'TEXT'], ['agreement_date', 'TEXT'], ['start_date', 'TEXT'], ['completion_date', 'TEXT'], ['eot_date', 'TEXT'], ['variations', 'REAL DEFAULT 0'], ['vat_basis', "TEXT DEFAULT 'gross'"], ['contra_uplift', 'REAL DEFAULT 0']].forEach(([c, d]) => addCol('subcontracts', c, d));
   [['deliver_to', 'TEXT'], ['site_contact', 'TEXT'], ['payment_terms', 'TEXT'], ['valid_from', 'TEXT'], ['valid_to', 'TEXT'], ['pr_ref', 'TEXT'], ['quote_ref', 'TEXT']].forEach(([c, d]) => addCol('purchase_orders', c, d));
   // RFQ sent to suppliers: quotation due date, delivery place, terms; sent_at = first sent from the system (set by the Outlook sending only)
-  [['due_date', 'TEXT'], ['deliver_to', 'TEXT'], ['terms', 'TEXT'], ['sent_at', 'TEXT']].forEach(([c, d]) => addCol('rfqs', c, d));
+  [['due_date', 'TEXT'], ['deliver_to', 'TEXT'], ['terms', 'TEXT'], ['sent_at', 'TEXT'], ['division_id', 'INTEGER']].forEach(([c, d]) => addCol('rfqs', c, d));
   [['period_to', 'TEXT'], ['materials', 'REAL DEFAULT 0'], ['release', 'REAL DEFAULT 0'], ['app_ref', 'TEXT'], ['cost_codes', 'TEXT'], ['vat_basis', 'TEXT']].forEach(([c, d]) => addCol('sub_certs', c, d));   // vat_basis: fixed when the certificate is created
   Object.assign(TABLES, {
-    rfqs: { cols: ['number', 'date', 'project_id', 'description', 'items', 'quotes', 'status', 'awarded_party_id', 'due_date', 'deliver_to', 'terms'], json: ['items', 'quotes'], prefix: 'RFQ' },
+    rfqs: { cols: ['number', 'date', 'project_id', 'description', 'items', 'quotes', 'status', 'awarded_party_id', 'due_date', 'deliver_to', 'terms', 'division_id'], json: ['items', 'quotes'], prefix: 'RFQ',
+      check: r => { if ('division_id' in r) { r.division_id = +r.division_id || null; if (r.division_id && !ctx.divisions().some(d => d.id === r.division_id)) bad('Unknown division'); } } },
     purchase_orders: { cols: ['number', 'date', 'party_id', 'project_id', 'rfq_id', 'delivery_date', 'status', 'items', 'vat_pct', 'terms', 'notes', 'deliver_to', 'site_contact', 'payment_terms', 'valid_from', 'valid_to', 'pr_ref', 'quote_ref'], num: ['vat_pct'], json: ['items'], prefix: 'PO' },
     subcontracts: { cols: ['project_id', 'party_id', 'description', 'contract_value', 'retention_pct', 'advance', 'status', 'agreement_no', 'agreement_date', 'start_date', 'completion_date', 'eot_date', 'variations', 'vat_basis', 'contra_uplift'], num: ['contract_value', 'retention_pct', 'advance', 'variations', 'contra_uplift'] },
   });
@@ -202,6 +203,7 @@ const PO_CONDITIONS = `1. Order. This purchase order, its attachments and these 
         const rfq = db.prepare('SELECT * FROM rfqs WHERE id=?').get(+b); if (!rfq) notFound();
         if (!require('../lib/acl').can(me.role, 'POST', 'purchase_orders')) return send(res, 403, { error: 'your role cannot issue purchase orders' }), true;   // awarding creates a priced PO
         if (rfq.status === 'awarded') bad('This RFQ was already awarded');
+        if (rfq.project_id == null && ctx.siteScope && ctx.siteScope(me)) bad('Choose the project of this RFQ first — the purchase order is charged to it');
         const { party_id } = await readBody(req), v = rfqView(rfq), q = v.quotes.find(x => x.party_id === +party_id);
         if (!q) bad('Select a supplier that submitted a quotation'); if (!q.complete) bad('That quotation has missing prices');
         const items = v.items.map((it, i) => ({ description: it.description, unit: it.unit, qty: it.qty, rate: +q.rates[i], vat: 'std' }));

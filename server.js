@@ -452,19 +452,20 @@ function recordProject(kind, id) {
     case 'invoice': return q('SELECT project_id p FROM invoices WHERE id=?');
     case 'purchase_order': return q('SELECT project_id p FROM purchase_orders WHERE id=?');
     case 'project': return q('SELECT id p FROM projects WHERE id=?');
+    case 'quotes': return q('SELECT project_id p FROM quotes WHERE id=?');         // not an editable column, so not found by the default below
     default: return TABLES[kind]?.cols.includes('project_id') ? q(`SELECT project_id p FROM ${kind} WHERE id=?`) : undefined;
   }
 }
 // the division of an expense with no project (bills, and payments of such a bill); null = none
 function recordDivision(kind, id) {
-  const sql = { quotes: 'SELECT division_id d FROM quotes WHERE id=? AND project_id IS NULL', bills: 'SELECT division_id d FROM bills WHERE id=? AND project_id IS NULL', payments: 'SELECT b.division_id d FROM payments x JOIN bills b ON b.id=x.bill_id WHERE x.id=? AND b.project_id IS NULL' }[kind];
+  const sql = { quotes: 'SELECT division_id d FROM quotes WHERE id=? AND project_id IS NULL', rfqs: 'SELECT division_id d FROM rfqs WHERE id=? AND project_id IS NULL', bills: 'SELECT division_id d FROM bills WHERE id=? AND project_id IS NULL', payments: 'SELECT b.division_id d FROM payments x JOIN bills b ON b.id=x.bill_id WHERE x.id=? AND b.project_id IS NULL' }[kind];
   return sql ? (db.prepare(sql).get(+id) || {}).d ?? null : null;
 }
 // list responses: drop rows of other projects (and of crews on other projects)
 function scopeFilter(sc, body) {
   if (sc.money && MONEY_ROWS.includes(sc.res)) {                       // money records: only those of the user's own projects
     const own = x => !!x && typeof x === 'object' && !Array.isArray(x) && (x.project_id != null ? sc.projects.has(+x.project_id)
-      : sc.division != null && ['bills', 'payments', 'quotes'].includes(sc.res) && x.division_id === sc.division);   // a division's own expenses (no project) and their payments; its quotes not yet a project
+      : sc.division != null && ['bills', 'payments', 'quotes', 'rfqs'].includes(sc.res) && x.division_id === sc.division);   // a division's own expenses (no project) and their payments; its quotes and RFQs not yet a project
     if (Array.isArray(body)) return body.filter(own);
     if (body && typeof body === 'object' && 'id' in body) return own(body) ? body : null;
   }
@@ -495,7 +496,7 @@ async function scopeCheck(sc, req, method, url, a, b) {
   if (a === 'doc') {
     const id = url.pathname.split('/')[4], sql = DOC_PROJECT[b];
     if (!sql || !/^\d+$/.test(id || '')) return false;
-    const row = db.prepare(sql).get(+id); if (row && !(sc.money ? own : p)(row.project_id)) return false;   // a missing record stays "not found"
+    const row = db.prepare(sql).get(+id); if (row && !(sc.money ? own : p)(row.project_id) && !(row.project_id == null && sc.division && recordDivision(b, id) === sc.division)) return false;   // a missing record stays "not found"
   }
   if (sc.money) {                                           // the project manager: money records of their own projects only
     const parts = url.pathname.split('/').filter(Boolean).slice(1), c = parts[2];
@@ -504,13 +505,18 @@ async function scopeCheck(sc, req, method, url, a, b) {
     if (kind && id && /^\d+$/.test(id)) { const pid = recordProject(kind, id); if (pid !== undefined && !own(pid) && !(pid === null && sc.division && recordDivision(kind, id) === sc.division)) return false; }
     if (kind && ['POST', 'PUT'].includes(method)) {
       const x = req._body = await readBody(req);
-      if ('project_id' in x && !own(x.project_id)) return false;
+      // the division manager's quotations and RFQs before there is a project: always of their own division
+      const offer = sc.division && (a === 'quotes' || a === 'rfqs') && (x.project_id == null || x.project_id === '');
+      if (sc.division && (a === 'quotes' || a === 'rfqs') && !(method === 'POST' && b)) {
+        if (!x.division_id) x.division_id = sc.division; else if (+x.division_id !== sc.division) return false;
+      }
+      if ('project_id' in x && !own(x.project_id) && !offer) return false;
       if (x.subcontract_id && !own(recordProject('subcontracts', x.subcontract_id))) return false;
-      if (method === 'POST' && !b && a !== 'sub_certs' && !own(x.project_id)) return false;   // a new money record must name one of their projects
+      if (method === 'POST' && !b && a !== 'sub_certs' && !own(x.project_id) && !offer) return false;   // a new money record must name one of their projects
       if (method === 'POST' && !b && a === 'sub_certs' && !x.subcontract_id) return false;
     }
     if (a === 'project-summary' && b === 'manday' && !own(url.searchParams.get('project_id'))) return false;   // man-days of one own project, not the company's
-    sc.res = a;
+    if (method === 'GET') sc.res = a;                        // what they read; the answer to a save ({ id }) is not a record to filter
   }
   if (a === 'projects' && b && !sc.projects.has(+b)) return false;
   if (a === 'employees' && b && /^\d+$/.test(b) && !sc.emps.has(+b)) return false;          // one employee: of their own staff only
@@ -1071,6 +1077,7 @@ async function api(req, res, url) {
       guardInvoice(); spec.check?.(row);
       if (a === 'payments') checkPayment(row, null);
       if (a === 'invoices' && row.number && db.prepare('SELECT 1 FROM invoices WHERE number=?').get(row.number)) bad(`Invoice number ${row.number} already exists`);
+      if (a === 'quotes' && me.role === 'division_manager') { if (row.status && row.status !== 'draft') bad('Save the quotation as a draft — the administrator sends it'); row.status = 'draft'; }
       if (a === 'quotes' && !row.number) row.number = quoteRef(row.client_id, row.date);
       else if (spec.prefix && !row.number) row.number = nextNumber(a, spec.prefix);
       if (a === 'projects' && !row.code) row.code = nextNumber('projects', 'PRJ', 'code');
@@ -1139,6 +1146,10 @@ async function api(req, res, url) {
       }
       if (a === 'quotes') {                                                   // what the client signed stays as signed
         const cur = db.prepare('SELECT * FROM quotes WHERE id=?').get(id);
+        if (cur && me.role === 'division_manager') {                          // prepares the offer; the administrator sends it
+          if (cur.status !== 'draft') bad('This quotation is no longer a draft — make a revision (-R) to change it');
+          if ('status' in row && (row.status || 'draft') !== 'draft') bad('The administrator sends the quotation and records the client\'s answer');
+        }
         if (cur?.accepted_at) for (const k of ['items', 'vat_pct', 'client_id', 'number']) if (k in row && (k === 'items' ? JSON.stringify(JSON.parse(row.items || '[]')) !== JSON.stringify(parseItems(cur)) : String(row[k] ?? '') !== String(cur[k] ?? '') && +row[k] !== +cur[k])) bad('This quotation was accepted and signed by the client — its prices cannot be changed. Create a new quotation instead.');
       }
       audit(req, 'update', a, id, ks.join(','));

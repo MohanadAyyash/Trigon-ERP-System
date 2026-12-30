@@ -529,9 +529,10 @@ async function projectDetail(id) {
     <div class="tw"><table><tbody>${vars.map(v => `<tr class="click" onclick="varModal(${id},${v.id})"><td>${esc(v.number || '')}</td><td>${esc(v.date || '')}</td><td>${esc(v.description || '')}</td><td class="n">${money(v.amount)}</td><td>${tag(v.status)}</td></tr>`).join('') || `<tr><td class="muted">—</td></tr>`}</tbody></table></div>
     <div class="card" style="margin-top:16px"><h2>${tr('التكلفة حسب البند', 'Cost by category')}</h2><div class="tw"><table><tbody>${Object.entries(p.cost_by_category).map(([k, v]) => `<tr><td>${tr(...(CATS[k] || (k === 'payroll' ? ['رواتب', 'Payroll'] : k === 'eos' ? ['مخصص نهاية الخدمة', 'End-of-service provision'] : [k, k])))}</td><td class="n">${money(v)}</td></tr>`).join('') || `<tr><td class="muted">—</td></tr>`}</tbody></table></div></div>
     <h2>${tr('الفواتير', 'Invoices')}</h2><div class="tw"><table><tbody>${mine.map(i => `<tr class="click" onclick="openInvoice(${i.id})"><td>${esc(i.number)}</td><td>${esc(i.date)}</td><td class="n">${money(i.total)}</td><td class="n">${money(i.balance)}</td><td>${tag(i.status)}</td></tr>`).join('') || `<tr><td class="muted">—</td></tr>`}</tbody></table></div>
-    <div class="card" id="pdocs" style="margin-top:16px"></div>
+    <div id="ppricing"></div><div class="card" id="pdocs" style="margin-top:16px"></div>
     <h2 style="margin-top:16px">${tr('المصروفات', 'Expenses')}</h2><div class="tw"><table><tbody>${bl.map(b => `<tr class="click" onclick="openBill(${b.id})"><td>${esc(b.date)}</td><td>${esc(b.party_name || '')}</td><td>${esc(b.description || '')}</td><td>${tr(...(CATS[b.category] || [b.category, b.category]))}</td><td class="n">${money(b.amount)}</td></tr>`).join('') || `<tr><td class="muted">—</td></tr>`}</tbody></table></div>`);
   if (window.docsPanel) docsPanel($('#pdocs'), 'project', id, ['admin', 'accountant', 'manager', 'division_manager'].includes(ME.role));
+  if (window.m365PricingLine) m365PricingLine($('#ppricing'), 'projects', id).catch(() => {});
 }
 
 // ---- documents (quotes & invoices) ------------------------------------------
@@ -563,6 +564,7 @@ const readItems = m => [...m.querySelectorAll('#items tr')].map(r => ({ descript
   ...($('[data-k=section]', r) ? { section: $('[data-k=section]', r).value.trim(), ...($('[data-k=provisional]', r).checked ? { provisional: true } : {}) } : {}) })).filter(i => i.description || i.rate);
 
 async function docModal(kind, row, preset = {}) {
+  const DM = kind === 'quotes' && ME.role === 'division_manager';          // prepares drafts of their division; the administrator sends and awards
   const isQ = kind === 'quotes', e = itemsEditor(row?.items || (!row && Array.isArray(preset.items) ? preset.items : []), isQ);   // a draft's lines (assistant)
   const parties = await api('GET', 'parties'), projects = isQ ? [] : await api('GET', 'projects');
   const r = row || { date: today(), vat_pct: S.vat_registered === '0' ? 0 : S.vat_pct || 5, retention_pct: 0, validity_days: 30, status: 'draft', terms: S.terms, ...(isQ ? { contract_role: 'main', division_id: typeof divSel === 'function' ? divSel() : '' } : {}), ...preset };   // a new quote: the division chosen at the top
@@ -577,7 +579,7 @@ async function docModal(kind, row, preset = {}) {
     { k: 'materials', ar: 'المواد (مقاول باطن، مثل: توريد من المقاول الرئيسي)', en: 'Materials (subcontractor, e.g. free issue by Main Contractor)' },
     { k: 'cover_title', ar: 'عنوان الغلاف: «Quotation for …» (مقاول باطن؛ فارغ = نطاق العمل)', en: 'Cover title: "Quotation for …" (subcontractor; empty = scope)' },
     { k: 'cover_subtitle', ar: 'سطر تحت العنوان (مقاول باطن؛ فارغ = المشروع)', en: 'Line under the title (subcontractor; empty = project)' }
-  ] : [
+  ].filter(f => !DM || !['division_id', 'status'].includes(f.k)) : [
     { k: 'number', ar: 'رقم الفاتورة', en: 'Invoice no.' }, { k: 'date', ar: 'التاريخ', en: 'Date', type: 'date' },
     { k: 'project_id', ar: 'المشروع', en: 'Project', type: 'select', options: refOpts(projects, p => `${p.code || ''} ${p.name}`, false) },
     { k: 'due_date', ar: 'تاريخ الاستحقاق', en: 'Due date', type: 'date' }, { k: 'vat_pct', ar: 'نسبة الضريبة %', en: 'VAT %', type: 'number' }, { k: 'retention_pct', ar: 'نسبة المحتجزات %', en: 'Retention %', type: 'number' },
@@ -591,12 +593,12 @@ async function docModal(kind, row, preset = {}) {
     ${isQ && r.rejected_at ? `<p class="err">${tr('رفضه العميل', 'Declined by the client')} — ${esc(r.rejected_at)}${r.client_comment ? `: ${esc(r.client_comment)}` : ''}</p>` : ''}${(r.warnings || []).map(w => `<p class="err" style="color:var(--warn)">${MK.warn}${W[w] || w}</p>`).join('')}<div class="f2">${head.map(f => field(f, r[f.k])).join('')}</div>
     ${e.html}<div class="totals" id="tot"></div>
     <div class="f2" style="margin-top:10px">${field({ k: 'notes', ar: 'ملاحظات', en: 'Notes', type: 'textarea' }, r.notes)}${isQ ? field({ k: 'terms', ar: 'الشروط', en: 'Terms', type: 'textarea' }, r.terms) + field({ k: 'payment_terms', ar: 'شروط الدفع في الغلاف — دفعة في كل سطر، مثل: 25% - Upon signing of the agreement', en: 'Payment terms on the cover — one stage per line, e.g. 25% - Upon signing of the agreement', type: 'textarea' }, r.payment_terms) : ''}</div>
-    <div class="acts">${dead ? '' : `<button class="btn" id="save">${tr('حفظ', 'Save')}</button>`}
+    <div class="acts">${dead || (DM && row && row.status !== 'draft') ? '' : `<button class="btn" id="save">${tr('حفظ', 'Save')}</button>`}
     ${row && !dead ? `<button class="btn sec" id="print">${tr('طباعة', 'Print')}</button><button class="btn sec" id="pdf">PDF</button>` : ''}${row && !dead && row.ipc ? `<button class="btn sec" id="ipc">${tr('شهادة الدفع (المستخلص)', 'Payment certificate')}</button><button class="btn sec" id="ipcpdf">${tr('المستخلص PDF', 'Certificate PDF')}</button>` : ''}
-    ${row && !dead ? `<button class="btn sec" id="mail">${tr('إرسال بالإيميل', 'Email')}</button>` : ''}${row && !isQ && !isCN && !dead && row.balance > 0 && row.status === 'overdue' ? `<button class="btn sec" id="remind">${tr('تذكير بالسداد', 'Payment reminder')}</button>` : ''}
+    ${row && !dead && !DM ? `<button class="btn sec" id="mail">${tr('إرسال بالإيميل', 'Email')}</button>` : ''}${row && !isQ && !isCN && !dead && row.balance > 0 && row.status === 'overdue' ? `<button class="btn sec" id="remind">${tr('تذكير بالسداد', 'Payment reminder')}</button>` : ''}
     ${row && !isQ && !isCN && !dead ? `<button class="btn sec" id="pay">${tr('تسجيل دفعة', 'Record payment')}</button><button class="btn sec" id="cn">${tr('إصدار إشعار دائن', 'Issue credit note')}</button>` : ''}
-    ${row && isQ && !row.project_id ? `<button class="btn sec" id="conv">${tr('تحويل إلى مشروع', 'Convert to project')}</button><button class="btn sec" id="revise">${tr('نسخة معدّلة (‎-R)', 'Revise (-R)')}</button>` : ''}${row && isQ && !row.accepted_at && !row.rejected_at && !window.STANDALONE ? `<button class="btn sec" id="share">${ico('link')} ${tr('رابط القبول للعميل', 'Client acceptance link')}</button>` : ''}
-    <button class="btn sec" id="cancel">${tr('إغلاق', 'Close')}</button><span class="sp"></span>${row && isQ ? `<button class="btn bad" id="del">${tr('حذف', 'Delete')}</button>` : ''}${row && !isQ && !dead && ME.role === 'admin' ? `<button class="btn bad" id="void">${tr('إلغاء الفاتورة', 'Void')}</button>` : ''}</div>`, true);
+    ${row && isQ && !row.project_id ? `${DM ? '' : `<button class="btn sec" id="conv">${tr('تحويل إلى مشروع', 'Convert to project')}</button>`}<button class="btn sec" id="revise">${tr('نسخة معدّلة (‎-R)', 'Revise (-R)')}</button>` : ''}${row && isQ && !DM && !row.accepted_at && !row.rejected_at && !window.STANDALONE ? `<button class="btn sec" id="share">${ico('link')} ${tr('رابط القبول للعميل', 'Client acceptance link')}</button>` : ''}
+    <button class="btn sec" id="cancel">${tr('إغلاق', 'Close')}</button><span class="sp"></span>${row && isQ && !DM ? `<button class="btn bad" id="del">${tr('حذف', 'Delete')}</button>` : ''}${row && !isQ && !dead && ME.role === 'admin' ? `<button class="btn bad" id="void">${tr('إلغاء الفاتورة', 'Void')}</button>` : ''}</div>`, true);
   if (dead) m.querySelectorAll('input,select,textarea').forEach(x => x.disabled = true);
   bindDoc(m, e.row, 1, !isQ);
   // a new quotation for a project that has a contract role takes it (until the user picks one)
@@ -624,7 +626,8 @@ async function docModal(kind, row, preset = {}) {
     $('#tot', m).insertAdjacentHTML('afterend', `<p class="muted">${tr('صدرت من شهادة دفع المقاول الرئيسي — البنود والمبالغ تُعدَّل من الـ PC (ألغِ الفاتورة لتعديله).', 'Issued from the main contractor\'s payment certificate — lines and amounts come from the PC (void the invoice to change it).')}</p>`);
   }
   $('#cancel', m).onclick = closeModal;
-  $('#save', m).onclick = guard(async () => {
+  if (DM) $('.acts', m).insertAdjacentHTML('beforebegin', `<p class="muted">${row && row.status !== 'draft' ? tr('أُرسل هذا العرض. لتعديله اعمل نسخة معدّلة (‎-R).', 'This quotation was sent. To change it, make a revision (-R).') : tr('يُحفظ كمسودة في قسمك، والمدير يرسله للعميل.', 'Saved as a draft of your division; the administrator sends it to the client.')}</p>`);
+  if ($('#save', m)) $('#save', m).onclick = guard(async () => {
     const body = { items: readItems(m) }; head.forEach(f => body[f.k] = val(m, f.k)); body.notes = val(m, 'notes'); if (isQ) { body.terms = val(m, 'terms'); body.payment_terms = val(m, 'payment_terms'); }
     if (row && row.pc_id) { body.items = row.items; body.vat_pct = row.vat_pct; body.retention_pct = row.retention_pct; body.project_id = row.project_id; }
     if (!isQ && !body.project_id) throw new Error(tr('اختر المشروع', 'Select a project'));
@@ -636,7 +639,7 @@ async function docModal(kind, row, preset = {}) {
     if (window.m365DocPanel) m365DocPanel(m, kind, row.id).catch(() => {});   // SharePoint copy / Outlook (quotations, invoices)
     if ($('#print', m)) { $('#print', m).onclick = () => printDoc(kind, row); $('#pdf', m).onclick = () => pdfDoc(kind, row); }
     if ($('#ipc', m)) { $('#ipc', m).onclick = () => printDoc('ipc', row); $('#ipcpdf', m).onclick = () => pdfDoc('ipc', row); }
-    if (isQ) $('#del', m).onclick = guard(async () => { if (confirmDel()) { await api('DELETE', `${kind}/${row.id}`); closeModal(); render(); } });
+    if ($('#del', m)) $('#del', m).onclick = guard(async () => { if (confirmDel()) { await api('DELETE', `${kind}/${row.id}`); closeModal(); render(); } });
     const sendMailTo = (reminder) => guard(async () => {
       const to = prompt(tr('أرسل إلى البريد:', 'Send to email:'), row.client_email || ''); if (!to) return;
       if (window.STANDALONE) { const sub = `${isQ ? 'Quotation' : 'Invoice'} ${row.number} — ${S.company_name || ''}`, txt = `${reminder ? 'Payment reminder — ' : ''}${sub}\nTotal: ${S.currency || 'AED'} ${money(row.total)}${reminder ? `\nOutstanding: ${money(row.balance)}` : ''}\n\n${S.company_name || ''}`; return standaloneMail(to, sub, txt); }
