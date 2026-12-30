@@ -14,6 +14,25 @@
 // allowlist or a connection removed in the ERP (Profile → Claude connector) stops working at once.
 const crypto = require('node:crypto');
 const access = require('../lib/erp-access');
+const { HR_DOC_TYPE_KEYS } = require('../lib/hrdocs');
+// files (erp_upload): attached to one record, as the user, through the ERP's own documents route (its role / project checks, 8 MB, file
+// types, audit "[via Claude]"). A small file can come inside the tool call (base64); a larger one is sent to a one-time upload link the
+// tool returns: bound to that user, that record and that file's details, single use, 15 minutes.
+const UPLOAD_TTL = 15 * 60e3, FILE_MAX = 8 * 1024 * 1024, INLINE_MAX = 2 * 1024 * 1024;
+const DOC_TABLE = { project: 'projects', party: 'parties', bill: 'bills', invoice: 'invoices', purchase_order: 'purchase_orders', subcontract: 'subcontracts',
+  client_pc: 'client_pcs', employee: 'employees', expense_claim: 'expense_claims', company: null };
+const EXT_MIME = { pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', txt: 'text/plain', csv: 'text/csv', doc: 'application/msword',
+  xls: 'application/vnd.ms-excel', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' };
+// the file's type: from its first bytes when they say it (PDF, PNG, JPEG, WebP), else from the sender's Content-Type, else the file name
+const sniff = (buf, type, name) => {
+  if (buf.subarray(0, 5).toString('latin1') === '%PDF-') return 'application/pdf';
+  if (buf[0] === 0x89 && buf.subarray(1, 4).toString('latin1') === 'PNG') return 'image/png';
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg';
+  if (buf.subarray(0, 4).toString('latin1') === 'RIFF' && buf.subarray(8, 12).toString('latin1') === 'WEBP') return 'image/webp';
+  const t = String(type || '').split(';')[0].trim().toLowerCase();
+  if (t && t !== 'application/octet-stream' && Object.values(EXT_MIME).includes(t)) return t;
+  return EXT_MIME[(String(name || '').split('.').pop() || '').toLowerCase()] || t || 'application/octet-stream';
+};
 
 const PROTOCOLS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 const CLAUDE_CALLBACKS = ['https://claude.ai/api/mcp/auth_callback', 'https://claude.com/api/mcp/auth_callback'];
@@ -31,7 +50,9 @@ module.exports = ctx => {
     CREATE TABLE IF NOT EXISTS mcp_grants(id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, client_id TEXT NOT NULL, client_name TEXT, method TEXT,
       access_hash TEXT UNIQUE, access_exp INTEGER, refresh_hash TEXT UNIQUE, refresh_exp INTEGER, created TEXT NOT NULL, last_used TEXT, revoked INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE IF NOT EXISTS mcp_proposals(id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, grant_id INTEGER, summary TEXT NOT NULL, steps TEXT NOT NULL,
-      status TEXT NOT NULL DEFAULT 'pending', created TEXT NOT NULL, decided_by TEXT, decided_at TEXT, applied_steps INTEGER NOT NULL DEFAULT 0, results TEXT, error TEXT);`);
+      status TEXT NOT NULL DEFAULT 'pending', created TEXT NOT NULL, decided_by TEXT, decided_at TEXT, applied_steps INTEGER NOT NULL DEFAULT 0, results TEXT, error TEXT);
+    CREATE TABLE IF NOT EXISTS mcp_uploads(token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL, grant_id INTEGER NOT NULL, meta TEXT NOT NULL, expires INTEGER NOT NULL,
+      used INTEGER NOT NULL DEFAULT 0, document_id INTEGER, created TEXT NOT NULL);`);
   const now = () => Date.now(), iso = () => new Date().toISOString();
   const log = (user, action, detail) => db.prepare('INSERT INTO audit_log(ts,user,action,tbl,rec,detail) VALUES(?,?,?,?,?,?)').run(iso(), user || '', action, 'mcp', 0, String(detail || '').slice(0, 500));
 
@@ -90,6 +111,7 @@ module.exports = ctx => {
       const id = rnd(24); pending.set(id, { user_id: user.id, method: s.method, q, at: now() });
       return html(res, 200, `<h1>Connect Claude to Trigon ERP</h1><div class="box"><p><b>${esc(client.name)}</b> asks to work in the ERP as <b>${esc(user.username)}</b> (${esc(user.role)}):</p>
         <ul><li>read everything your account can open (bank and identity numbers hidden)</li><li>create and change: clients &amp; suppliers, projects, quotations, tasks, site reports, variations, BOQ lines, RFQs, draft purchase orders, notes, tenders, stock items</li>
+        <li>attach files (PDF, photos, Word, Excel) to the records your account may attach files to</li>
         <li><b>propose only</b> (nothing runs until you approve it in the ERP, under Claude proposals): money entries, deletions and actions such as approve, send or void</li><li><b>never</b>: users, sign-in, settings, backups or integrations</li></ul>
         <p class="muted">Every change is in the audit log marked “[via Claude]”. You can disconnect at any time from your profile in the ERP.</p>
         <form method="post" action="/oauth/authorize"><input type="hidden" name="request" value="${id}"><button name="decision" value="allow">Allow</button> <button class="sec" name="decision" value="deny">Cancel</button></form></div>`);
@@ -140,8 +162,74 @@ module.exports = ctx => {
       inputSchema: { type: 'object', properties: { summary: { type: 'string' }, steps: { type: 'array', minItems: 1, maxItems: 100, items: { type: 'object', properties: { method: { type: 'string', enum: ['POST', 'PUT', 'DELETE'] }, path: { type: 'string' }, body: { type: 'object' }, note: { type: 'string' } }, required: ['method', 'path'] } } }, required: ['summary', 'steps'] },
       annotations: { readOnlyHint: false, destructiveHint: false } },
     { name: 'erp_proposals', description: 'Your proposals and what happened to them (pending, applied, failed with the ERP\'s message, rejected), newest first; or one by id.', inputSchema: { type: 'object', properties: { id: { type: 'integer' } } }, annotations: { readOnlyHint: true } },
+    { name: 'erp_upload', description: `Attach a file (PDF, photo, Word, Excel, text; at most 8 MB) to one ERP record, with the user's permissions; audited "[via Claude]". entity: ${Object.keys(DOC_TABLE).join(', ')} (company = the company's own papers, entity_id 0). doc_type: ${ctx.DOC_TYPE_KEYS ? ctx.DOC_TYPE_KEYS.join(', ') : 'drawing, delivery_note, supplier_invoice, contract, rfi, submittal, hse, site_photo, other'}; for an employee: ${HR_DOC_TYPE_KEYS.join(', ')}. A small file (up to 2 MB) can be given as data_base64. Otherwise leave data_base64 out: the tool checks the record and returns a one-time upload_url (15 minutes, single use) and the exact command to send the file's bytes there with an HTTP PUT; the answer to that PUT is the new document's id.`,
+      inputSchema: { type: 'object', properties: { entity: { type: 'string', enum: Object.keys(DOC_TABLE) }, entity_id: { type: 'integer' }, name: { type: 'string', description: 'file name, e.g. R1150-subcontract-signed.pdf' },
+        doc_type: { type: 'string' }, category: { type: 'string', description: 'free text shown in the list, e.g. Signed subcontract' }, expiry_date: { type: 'string', description: 'YYYY-MM-DD, for papers that expire' },
+        data_base64: { type: 'string', description: 'the file itself, base64 (small files only)' } }, required: ['entity', 'entity_id', 'name'] },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false } },
     { name: 'erp_guide', description: 'Search the Trigon ERP user guide (Arabic and English) for how something is done in the system.', inputSchema: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] }, annotations: { readOnlyHint: true } },
   ];
+  // ---- files ----
+  const fileMeta = (user, args) => {
+    const entity = String(args.entity || ''), entity_id = +args.entity_id || 0;
+    if (!(entity in DOC_TABLE)) throw access.fail(400, `entity must be one of: ${Object.keys(DOC_TABLE).join(', ')}`);
+    if (DOC_TABLE[entity] ? !(entity_id > 0 && db.prepare(`SELECT 1 FROM ${DOC_TABLE[entity]} WHERE id=?`).get(entity_id)) : entity_id !== 0) throw access.fail(404, `No ${entity} with id ${entity_id}`);
+    if (ctx.docAllowed && !ctx.docAllowed(user.role, entity, true)) throw access.fail(403, `The user's role cannot attach files to a ${entity}`);
+    const name = String(args.name || '').trim().slice(0, 120); if (!name) throw access.fail(400, 'Give the file name (name)');
+    if (args.expiry_date && !/^\d{4}-\d{2}-\d{2}$/.test(String(args.expiry_date))) throw access.fail(400, 'expiry_date must be YYYY-MM-DD');
+    return { entity, entity_id, name, doc_type: args.doc_type ? String(args.doc_type).slice(0, 40) : null, category: String(args.category || '').slice(0, 120), expiry_date: args.expiry_date || null };
+  };
+  // the ERP's own POST /api/documents, as the user, with a session that lives for this call only
+  async function attach(user, method, port, meta, buf, mime) {
+    if (!buf.length) throw access.fail(400, 'The file is empty');
+    if (buf.length > FILE_MAX) throw access.fail(413, 'The file is larger than 8 MB');
+    const token = ctx.createSession(user.id, method || 'password');
+    try {
+      return await access.call({ port, cookie: `sid=${token}`, via: ctx.internalSecret, method: 'POST', path: 'documents',
+        body: { entity: meta.entity, entity_id: meta.entity_id, name: meta.name, doc_type: meta.doc_type, category: meta.category, expiry_date: meta.expiry_date, data: `data:${mime};base64,${buf.toString('base64')}` } });
+    } finally { db.prepare('DELETE FROM sessions WHERE token=?').run(token); }
+  }
+  async function uploadTool(grant, user, req, args) {
+    const meta = fileMeta(user, args);
+    if (args.data_base64) {
+      const b64 = String(args.data_base64).replace(/^data:[\w/+.-]+;base64,/, '').replace(/\s+/g, '');
+      if (!/^[A-Za-z0-9+/]*={0,2}$/.test(b64)) throw access.fail(400, 'data_base64 is not base64');
+      const buf = Buffer.from(b64, 'base64');
+      if (buf.length > INLINE_MAX) throw access.fail(413, 'Too large to send inside the call: leave data_base64 out and use the upload link');
+      const out = await attach(user, grant.method, req.socket.localPort, meta, buf, sniff(buf, null, meta.name));
+      log(user.username, 'mcp-upload', `Claude attached a file to ${meta.entity} ${meta.entity_id}`);
+      return { document_id: out.id, entity: meta.entity, entity_id: meta.entity_id, name: meta.name, size: buf.length };
+    }
+    db.prepare('DELETE FROM mcp_uploads WHERE expires<?').run(now() - 864e5);
+    const tk = rnd();
+    db.prepare('INSERT INTO mcp_uploads(token_hash,user_id,grant_id,meta,expires,created) VALUES(?,?,?,?,?,?)').run(sha(tk), user.id, grant.id, JSON.stringify(meta), now() + UPLOAD_TTL, iso());
+    const url = `${base()}/mcp/upload/${tk}`;
+    return { upload_url: url, method: 'PUT', expires_in_seconds: UPLOAD_TTL / 1000, max_bytes: FILE_MAX, entity: meta.entity, entity_id: meta.entity_id, name: meta.name,
+      command: `curl -sS -X PUT --data-binary @"<path to the file>" -H "Content-Type: ${EXT_MIME[(meta.name.split('.').pop() || '').toLowerCase()] || 'application/octet-stream'}" "${url}"`,
+      note: 'Send the file\'s bytes as the request body. The link works once; the answer is {"document_id":…}. If it fails, call erp_upload again for a new link.' };
+  }
+  // PUT /mcp/upload/<token>: the file's bytes. The link itself is the permission (one record, one file, once, 15 minutes); the file is then
+  // attached as the user who asked for the link, through the ERP's own route, if that user and the connection are still allowed
+  async function uploadLink(req, res, tk) {
+    if (!['PUT', 'POST'].includes(req.method)) { res.writeHead(405, { Allow: 'PUT, POST' }); res.end(); return true; }
+    const row = db.prepare('SELECT * FROM mcp_uploads WHERE token_hash=?').get(sha(tk));
+    if (!row || row.used || row.expires < now()) { req.resume(); return json(res, 404, { error: 'This upload link is not valid (used, expired or unknown); ask erp_upload for a new one' }); }
+    if (db.prepare('UPDATE mcp_uploads SET used=1 WHERE token_hash=? AND used=0').run(row.token_hash).changes !== 1) { req.resume(); return json(res, 409, { error: 'This upload link was already used' }); }
+    const g = db.prepare('SELECT * FROM mcp_grants WHERE id=? AND revoked=0').get(row.grant_id), user = userRow(row.user_id);
+    if (!g || !allowed(user)) { req.resume(); return json(res, 403, { error: 'This connection is no longer allowed' }); }
+    const tooBig = () => { res.writeHead(413, { 'Content-Type': 'application/json', Connection: 'close' }); res.end(JSON.stringify({ error: 'The file is larger than 8 MB' })); return true; };
+    if (+req.headers['content-length'] > FILE_MAX) { req.resume(); return tooBig(); }
+    // read at most 8 MB; past that the rest is drained (not kept) and refused
+    const buf = await new Promise((ok, no) => { let n = 0; const c = []; req.on('data', d => { n += d.length; if (n <= FILE_MAX) c.push(d); }); req.on('end', () => ok(n > FILE_MAX ? null : Buffer.concat(c))); req.on('error', no); }).catch(() => null);
+    if (!buf) return tooBig();
+    const meta = JSON.parse(row.meta);
+    try {
+      const out = await attach(user, g.method, req.socket.localPort, meta, buf, sniff(buf, req.headers['content-type'], meta.name));
+      db.prepare('UPDATE mcp_uploads SET document_id=? WHERE token_hash=?').run(out.id, row.token_hash);
+      log(user.username, 'mcp-upload', `Claude attached a file to ${meta.entity} ${meta.entity_id}`);
+      return json(res, 200, { document_id: out.id, entity: meta.entity, entity_id: meta.entity_id, name: meta.name, size: buf.length });
+    } catch (e) { if (!e.status) ctx.logError?.(e, req); return json(res, e.status || 500, { error: e.status ? e.message : 'The upload failed' }); }
+  }
   const rate = new Map();
   async function callTool(grant, user, req, name, args) {
     const t = now(), w = (rate.get(grant.id) || []).filter(x => t - x < 10 * 60e3); if (w.length >= 600) throw access.fail(429, 'Too many requests; wait a few minutes'); w.push(t); rate.set(grant.id, w);
@@ -149,7 +237,7 @@ module.exports = ctx => {
     if (name === 'erp_whoami') {
       const scope = ctx.siteScope ? ctx.siteScope(user) : null, S = ctx.getSettings();
       return { user: user.username, role: user.role, projects: scope ? `limited to ${scope.projects.size} assigned project(s)` : 'all', today: ctx.today(), company: S.company_name, currency: S.currency || 'AED',
-        readable: [...access.READ_AREAS], writable: [...access.WRITE_AREAS], never: 'delete; tax invoices, payments, bills, journals, payroll, HR, users, settings; approve / send / convert / void' };
+        readable: [...access.READ_AREAS], writable: [...access.WRITE_AREAS], files: 'erp_upload: attach a file to a record (project, supplier, bill, invoice, purchase order, subcontract, employee…)', never: 'delete; tax invoices, payments, bills, journals, payroll, HR, users, settings; approve / send / convert / void' };
     }
     if (name === 'erp_propose') {
       const summary = String(args.summary || '').trim().slice(0, 4000), steps = Array.isArray(args.steps) ? args.steps : [];
@@ -165,6 +253,7 @@ module.exports = ctx => {
       const rows = args.id ? db.prepare('SELECT * FROM mcp_proposals WHERE id=? AND user_id=?').all(+args.id, user.id) : db.prepare('SELECT * FROM mcp_proposals WHERE user_id=? ORDER BY id DESC LIMIT 20').all(user.id);
       return rows.map(r => ({ id: r.id, status: r.status, summary: r.summary, created: r.created, decided_at: r.decided_at, decided_by: r.decided_by, applied_steps: r.applied_steps, steps: JSON.parse(r.steps).length, error: r.error, results: r.results ? JSON.parse(r.results) : [] }));
     }
+    if (name === 'erp_upload') return uploadTool(grant, user, req, args);
     if (name !== 'erp_read' && name !== 'erp_write') throw access.fail(400, 'Unknown tool');
     // a short-lived session of this user (same sign-in method as when the connection was approved), only for this call
     const token = ctx.createSession(user.id, grant.method || 'password'), session = { port: req.socket.localPort, cookie: `sid=${token}`, via: ctx.internalSecret };
@@ -178,7 +267,8 @@ module.exports = ctx => {
     const user = userRow(g.user_id);
     if (!allowed(user)) return json(res, 403, { error: 'This ERP account is not allowed to use the Claude connector' });
     if (req.method !== 'POST') { res.writeHead(405, { Allow: 'POST' }); res.end(); return true; }
-    let msg; try { msg = JSON.parse(await readBody(req, 512 * 1024)); } catch { return json(res, 400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }); }
+    // room for a small file inside erp_upload (base64)
+    let msg; try { msg = JSON.parse(await readBody(req, 4 * 1024 * 1024)); } catch { return json(res, 400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }); }
     db.prepare('UPDATE mcp_grants SET last_used=? WHERE id=?').run(iso(), g.id);
     const one = async r => {
       if (!r || r.jsonrpc !== '2.0' || typeof r.method !== 'string') return { jsonrpc: '2.0', id: r?.id ?? null, error: { code: -32600, message: 'Invalid request' } };
@@ -247,6 +337,7 @@ module.exports = ctx => {
   ctx.mcpHandler = async (req, res, url) => {
     if (!enabled()) return false;                                                               // off: these addresses do not exist
     if (url.pathname === '/mcp') return mcp(req, res);
+    const up = /^\/mcp\/upload\/([\w-]{20,100})$/.exec(url.pathname); if (up) return uploadLink(req, res, up[1]);
     return oauth(req, res, url);
   };
   return {

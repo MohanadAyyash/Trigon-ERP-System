@@ -1233,7 +1233,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname.startsWith('/api/')) return await api(req, res, url);
     if (url.pathname.startsWith('/auth/microsoft') && ctx.m365Auth && await ctx.m365Auth(req, res, url)) return;   // Microsoft 365 link (OAuth redirect and callback)
     if (url.pathname === '/auth/emergency' && ctx.emergencyAuth && await ctx.emergencyAuth(req, res, url)) return;   // break-glass administrator sign-in
-    if ((url.pathname === '/mcp' || url.pathname.startsWith('/oauth/') || url.pathname.startsWith('/.well-known/oauth-')) && ctx.mcpHandler && await ctx.mcpHandler(req, res, url)) return;   // Claude connector (MCP + its OAuth)
+    if ((url.pathname === '/mcp' || url.pathname.startsWith('/mcp/upload/') || url.pathname.startsWith('/oauth/') || url.pathname.startsWith('/.well-known/oauth-')) && ctx.mcpHandler && await ctx.mcpHandler(req, res, url)) return;   // Claude connector (MCP + its OAuth)
     if ((url.pathname.startsWith('/q/') || url.pathname.startsWith('/pub/q/')) && ctx.publicHandler && await ctx.publicHandler(req, res, url)) return;   // client quote acceptance (no login)
     let p = path.normalize(decodeURIComponent(url.pathname)).replace(/^(\.\.[/\\])+/, '');
     if (p === '/' || p === '\\') p = '/index.html';
