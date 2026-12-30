@@ -104,9 +104,14 @@ server.listen(0, async () => {
         for (let i = 0; i < 4; i++) ok(await bill({ project_id: pB, amount: 100 + i, date: `2026-11-0${i + 1}` }));
         const ctx2 = await browser.newContext(); await ctx2.addCookies([{ name: 'sid', value: sessions.boss.split('=')[1], url: base.replace('/api/', '') }]);
         const pg = await ctx2.newPage(); const errs = []; pg.on('pageerror', e => errs.push(e.message));
-        await pg.goto(base.replace('/api/', '/#bills')); await pg.waitForSelector('#divsel'); await pg.waitForSelector('.flt');
-        const rowsShown = () => pg.$$eval('#main .tw > table > tbody > tr', t => t.filter(r => r.style.display !== 'none').length);
-        const expectRows = async (n, msg) => { try { await pg.waitForFunction(n => [...document.querySelectorAll('#main .tw > table > tbody > tr')].filter(r => r.style.display !== 'none').length === n, n, { timeout: 15000 }); } catch { /* reported below */ } assert.equal(await rowsShown(), n, msg); };
+        await pg.goto(base.replace('/api/', '/#bills'));
+        // the app can re-render / navigate once more after the first load (boot, hash route): let it settle first
+        await pg.waitForLoadState('networkidle'); await pg.waitForSelector('#divsel'); await pg.waitForSelector('.flt');
+        // retry an evaluation that lands on an execution context destroyed by such a late navigation (busy machines, parallel test runs)
+        const ctxGone = e => /Execution context was destroyed|Cannot find context|navigation/i.test(String(e && e.message));
+        const retryEval = async fn => { const until = Date.now() + 15000; for (;;) { try { return await fn(); } catch (e) { if (!ctxGone(e) || Date.now() > until) throw e; await pg.waitForLoadState('domcontentloaded').catch(() => {}); await new Promise(r => setTimeout(r, 100)); } } };
+        const rowsShown = () => retryEval(() => pg.$$eval('#main .tw > table > tbody > tr', t => t.filter(r => r.style.display !== 'none').length));
+        const expectRows = async (n, msg) => { try { await retryEval(() => pg.waitForFunction(n => [...document.querySelectorAll('#main .tw > table > tbody > tr')].filter(r => r.style.display !== 'none').length === n, n, { timeout: 15000 })); } catch { /* reported below */ } assert.equal(await rowsShown(), n, msg); };
         await expectRows(10, 'all bills');
         await pg.selectOption('#divsel', String(BLD)); await pg.waitForSelector('#divnote');
         await expectRows(6, 'Buildings: the villa\'s bills and the division\'s own (the pickup)');
