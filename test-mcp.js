@@ -85,7 +85,7 @@ server.listen(0, async () => {
     const init = ok(await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } }), 'init');
     assert.equal(init.result.protocolVersion, '2025-06-18'); assert.ok(init.result.capabilities.tools); assert.match(init.result.instructions, /erp_whoami/);
     assert.equal((await req(null, 'POST', '/mcp', { jsonrpc: '2.0', method: 'notifications/initialized' }, { authorization: `Bearer ${token}` })).s, 202, 'notifications get 202');
-    assert.deepEqual(ok(await rpc('tools/list', {}), 'list').result.tools.map(x => x.name), ['erp_whoami', 'erp_read', 'erp_write', 'erp_propose', 'erp_proposals', 'erp_guide']);
+    assert.deepEqual(ok(await rpc('tools/list', {}), 'list').result.tools.map(x => x.name), ['erp_whoami', 'erp_read', 'erp_write', 'erp_propose', 'erp_proposals', 'erp_upload', 'erp_guide']);
     const who = await tool('erp_whoami', {}); assert.equal(who.structuredContent.user, 'boss'); assert.ok(who.structuredContent.writable.includes('quotes') && !who.structuredContent.writable.includes('invoices'));
     const sessionsBefore = ctx.db.prepare('SELECT COUNT(*) n FROM sessions').get().n;
     const emp = await tool('erp_read', { path: 'employees' }); const w = JSON.parse(emp.content[0].text).find(e => e.name === 'Fake Worker');
@@ -156,11 +156,54 @@ server.listen(0, async () => {
     assert.equal((await req('boss', 'POST', `/api/mcp/proposals/${pj.structuredContent.proposal_id}/approve`, {})).s, 409, 'a rejected proposal cannot be approved later');
     console.log('✔ proposals: money entries, deletions and actions are stored, not run; the user is notified; only the owner (or an administrator) approves, in the ERP, never with a connector token; steps run in order as the approver ("$1.id" links them), audited "[Claude proposal #n, approved]"; the ERP\'s refusal stops it (retry continues); reject changes nothing; sign-in, users, settings, backups and approvals of proposals are never proposable');
 
+    // ---- files: attached to one record as the user, through the ERP's own documents route ----
+    const PDF = Buffer.concat([Buffer.from('%PDF-1.4\n%fake signed subcontract\n'), Buffer.alloc(2000, 32), Buffer.from('\n%%EOF\n')]);
+    const JPG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(5000, 7), Buffer.from([0xff, 0xd9])]);
+    const docs = () => ctx.db.prepare('SELECT COUNT(*) n FROM documents').get().n, sessBefore = ctx.db.prepare('SELECT COUNT(*) n FROM sessions').get().n;
+    const in1 = await tool('erp_upload', { entity: 'project', entity_id: pA, name: 'subcontract-signed.pdf', doc_type: 'contract', category: 'Signed subcontract', data_base64: PDF.toString('base64') });
+    assert.ok(!in1.isError, in1.content[0].text);
+    const d1 = ctx.db.prepare('SELECT * FROM documents WHERE id=?').get(in1.structuredContent.document_id);
+    assert.deepEqual([d1.entity, d1.entity_id, d1.mime, d1.doc_type, d1.size, d1.uploaded_by], ['project', pA, 'application/pdf', 'contract', PDF.length, 'boss'], 'a small file inside the call');
+    assert.ok(Buffer.from(d1.data).equals(PDF), 'stored byte for byte');
+    assert.match(ctx.db.prepare("SELECT detail FROM audit_log WHERE tbl='documents' AND rec=?").get(d1.id).detail, /\[via Claude\]$/, 'audited under the user "[via Claude]"');
+    // a larger file: a one-time link, then the bytes with a PUT
+    const ln = await tool('erp_upload', { entity: 'project', entity_id: pA, name: 'deposit-slip.jpg', doc_type: 'other', category: 'Bank deposit slip' });
+    assert.ok(!ln.isError, ln.content[0].text); const L = ln.structuredContent;
+    assert.match(L.upload_url, new RegExp(`^${origin}/mcp/upload/[\\w-]{20,}$`)); assert.equal(L.method, 'PUT'); assert.match(L.command, /curl .*-X PUT --data-binary @/);
+    assert.ok(!ctx.db.prepare('SELECT meta FROM mcp_uploads').all().some(r => r.meta.includes(L.upload_url.split('/').pop())), 'the link is stored hashed only');
+    const put = (u, body, type = 'application/octet-stream') => req(null, 'PUT', new URL(u).pathname, body, { 'content-type': type }, true);
+    const up = await put(L.upload_url, JPG); assert.equal(up.s, 200, up.text);
+    const d2 = ctx.db.prepare('SELECT * FROM documents WHERE id=?').get(up.json.document_id);
+    assert.deepEqual([d2.entity, d2.entity_id, d2.mime, d2.name, d2.size], ['project', pA, 'image/jpeg', 'deposit-slip.jpg', JPG.length], 'the type read from the file itself');
+    assert.equal((await put(L.upload_url, JPG)).s, 404, 'a link works once');
+    // refusals
+    const n0 = docs();
+    assert.equal((await tool('erp_upload', { entity: 'project', entity_id: 99999, name: 'x.pdf' })).isError, true, 'no such record');
+    assert.equal((await tool('erp_upload', { entity: 'settings', entity_id: 1, name: 'x.pdf' })).isError, true, 'not a record that takes files');
+    assert.equal((await tool('erp_upload', { entity: 'project', entity_id: pA, name: 'x.pdf', data_base64: Buffer.alloc(2.5 * 1024 * 1024, 1).toString('base64') })).isError, true, 'too large to send inside the call');
+    const exe = await tool('erp_upload', { entity: 'project', entity_id: pA, name: 'tool.exe', data_base64: Buffer.from('MZ\x90\x00fake').toString('base64') });
+    assert.equal(exe.isError, true); assert.match(exe.content[0].text, /Unsupported file type/, 'the ERP\'s own file-type rule');
+    const big = (await tool('erp_upload', { entity: 'project', entity_id: pA, name: 'big.pdf' })).structuredContent;
+    assert.equal((await put(big.upload_url, Buffer.concat([Buffer.from('%PDF-'), Buffer.alloc(8 * 1024 * 1024 + 10, 1)]))).s, 413, 'over 8 MB');
+    const old = (await tool('erp_upload', { entity: 'project', entity_id: pA, name: 'late.pdf' })).structuredContent;
+    ctx.db.prepare('UPDATE mcp_uploads SET expires=? WHERE used=0').run(Date.now() - 1000);
+    assert.equal((await put(old.upload_url, PDF)).s, 404, 'an expired link');
+    assert.equal((await put(`${origin}/mcp/upload/${'x'.repeat(43)}`, PDF)).s, 404, 'an unknown link');
+    assert.equal(docs(), n0, 'nothing stored by a refused upload');
+    assert.equal(ctx.db.prepare('SELECT COUNT(*) n FROM sessions').get().n, sessBefore, 'no session left behind by uploads');
+    console.log('✔ files: a small file inside the call or a larger one through a one-time link (hashed, once, 15 minutes); attached through the ERP\'s own route, audited "[via Claude]"; unknown records, other areas, over 8 MB, wrong types, used / expired / unknown links refused');
+
     // ---- permissions are the user's: a site engineer ----
     const cs = await connect('site1'); const ts = ok(await tok({ grant_type: 'authorization_code', code: cs.code, code_verifier: cs.verifier, client_id: client.client_id, redirect_uri: CB }), 'site token');
     const sp = JSON.parse((await tool('erp_read', { path: 'projects' }, ts.access_token)).content[0].text); assert.deepEqual(sp.map(x => x.name), ['Alpha Villa'], 'own project only');
     assert.equal((await tool('erp_read', { path: 'employees' }, ts.access_token)).isError, true, 'a role without the right is refused by the route');
     assert.equal((await tool('erp_write', { method: 'POST', path: 'projects', body: { name: 'Sneaky' } }, ts.access_token)).isError, true, 'cannot create what the role cannot');
+    const pB2 = ctx.db.prepare("SELECT id FROM projects WHERE name='Bravo Tower'").get().id, wid = ctx.db.prepare("SELECT id FROM employees WHERE name='Fake Worker'").get().id;
+    assert.ok(!(await tool('erp_upload', { entity: 'project', entity_id: pA, name: 'site.jpg', doc_type: 'site_photo', data_base64: JPG.toString('base64') }, ts.access_token)).isError, 'a photo on the assigned project');
+    assert.equal((await tool('erp_upload', { entity: 'employee', entity_id: wid, name: 'passport.pdf' }, ts.access_token)).isError, true, 'not an employee\'s papers');
+    const other = (await tool('erp_upload', { entity: 'project', entity_id: pB2, name: 'x.jpg' }, ts.access_token)).structuredContent;
+    assert.equal((await put(other.upload_url, JPG)).s, 403, 'not a project that is not assigned (the ERP\'s own scope check)');
+    const late = (await tool('erp_upload', { entity: 'project', entity_id: pA, name: 'y.jpg' }, ts.access_token)).structuredContent;
     console.log('✔ permissions are the user\'s own: a site engineer reads only the assigned project and cannot read or write what the role cannot');
 
     // ---- refresh, disconnect, disable, allowlist ----
@@ -174,6 +217,7 @@ server.listen(0, async () => {
     process.env.MCP_ALLOWED_USERS = String(uid('site1')); assert.equal((await rpc('ping', {})).s, 403, 'off the allowlist: stops at once'); process.env.MCP_ALLOWED_USERS = `${uid('boss')} ${uid('site1')}`;
     ok(await req('boss', 'DELETE', `/api/mcp/connections/${bossGrant}`), 'disconnect'); assert.equal((await rpc('ping', {})).s, 401, 'disconnected: stops at once');
     ctx.db.prepare("UPDATE users SET disabled=1 WHERE username='site1'").run(); assert.equal((await rpc('ping', {}, ts.access_token)).s, 403, 'a disabled user: stops at once');
+    assert.equal((await put(late.upload_url, JPG)).s, 403, 'an upload link of a disabled user stops too');
     process.env.MCP_ENABLED = '0'; assert.equal((await rpc('ping', {}, ts.access_token)).s, 404, 'switched off: gone');
     console.log('✔ refresh tokens rotate (old ones stop); connections listed (own / all for an administrator) and disconnected; off the allowlist, disabled or switched off stops at once');
     // ---- the app's service worker leaves the connector's pages to the server (else the browser shows the cached app: a blank page) ----
