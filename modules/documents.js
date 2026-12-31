@@ -9,7 +9,7 @@ const ENTITIES = {                     // entity: [read roles, write roles]
   project: [[...READERS, 'qs', ...SITE, 'procurement', OA], [...OPS, 'qs', 'site_engineer']], party: [[...READERS, OA], [...OPS, OA]], bill: [READERS, FIN], invoice: [[...READERS, OA], FIN],
   purchase_order: [[...READERS, 'procurement', 'storekeeper', OA], [...OPS, 'procurement', OA]], subcontract: [[...READERS, 'qs', 'procurement'], [...OPS, 'qs']],
   client_pc: [[...READERS, 'qs'], [...OPS, 'qs']],
-  employee: [['admin', 'accountant', 'hr', OA], ['admin', 'hr', OA]], expense_claim: [['admin', 'accountant', 'manager'], ['admin', 'accountant', 'manager']], company: [['admin', 'accountant', 'hr', OA], ['admin', 'accountant', OA]],
+  employee: [['admin', 'accountant', 'hr', OA], ['admin', 'hr', OA]], expense_claim: [['admin', 'accountant', 'manager'], ['admin', 'accountant', 'manager']], company: [['admin', 'accountant', 'hr', OA, 'partner'], ['admin', 'accountant', OA]],
 };
 const MIMES = ['application/pdf', 'image/png', 'image/jpeg', 'image/webp', 'text/plain', 'text/csv', 'application/msword', 'application/vnd.ms-excel',
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'];

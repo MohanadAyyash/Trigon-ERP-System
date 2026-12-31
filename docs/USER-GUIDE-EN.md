@@ -279,6 +279,7 @@ Menu: **Settings** → company card (administrator). These texts are printed on 
 | **HR** | Employees, leave, requests, letters, payroll; no accounts |
 | **Office Administrator** | Prepares and follows up; the admin approves, pays and posts. See 3.1.1 |
 | **Viewer** | Read only |
+| **Partner (accounts, view only)** | Sees all the accounts without changing anything: banks, general ledger, trial balance, financial statements, tax, partners' accounts, projects with their figures, invoices and expenses, with printing and Excel. Salaries, petty cash and expense claims only in totals (through the general ledger), without the employee, payroll, petty cash or expense-claim screens per employee. Never changes, approves, pays or deletes anything |
 | **Employee (portal)** | Their own portal only (leave, payslips, requests, attendance) |
 
 #### 3.1.1 Office Administrator

@@ -1,6 +1,6 @@
 // Equipment running log and the project programme (Gantt).
 PAGES.equipment = async () => {
-  const money_ = ['admin', 'accountant', 'manager', 'division_manager', 'viewer', 'qs'].includes(ME.role), canW = !['viewer', 'qs'].includes(ME.role);
+  const money_ = ['admin', 'accountant', 'manager', 'division_manager', 'viewer', 'partner', 'qs'].includes(ME.role), canW = !['viewer', 'partner', 'qs'].includes(ME.role);
   const [eq, projects] = await Promise.all([api('GET', 'equipment'), api('GET', 'projects').catch(() => [])]);
   const sel = +sessionStorage.eqSel || 0, logs = await api('GET', 'equipment/logs' + (sel ? '?asset_id=' + sel : '')), byP = money_ ? await api('GET', 'equipment/by-project').catch(() => []) : [];
   const KIND = { usage: tr('تشغيل', 'Usage'), fuel: tr('ديزل / وقود', 'Fuel'), maintenance: tr('صيانة', 'Maintenance') };

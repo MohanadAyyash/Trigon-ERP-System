@@ -76,7 +76,7 @@ module.exports = ctx => {
           const d = (db.prepare('SELECT division_id d FROM users WHERE id=?').get(me.id) || {}).d;
           return send(res, 200, { rows: d ? report().rows.filter(r => r.id === d) : [], total: null }), true;
         }
-        if (!['admin', 'accountant', 'viewer'].includes(me.role)) return send(res, 403, { error: 'your role does not allow this action' }), true;
+        if (!['admin', 'accountant', 'viewer', 'partner'].includes(me.role)) return send(res, 403, { error: 'your role does not allow this action' }), true;
         return send(res, 200, report()), true;
       }
       if (m === 'GET' && !b) return send(res, 200, list()), true;
